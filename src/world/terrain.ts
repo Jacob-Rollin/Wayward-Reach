@@ -27,7 +27,7 @@ export interface BridgeDef {
   width: number;
 }
 
-export const RIVER_HALF_WIDTH = 3.6;
+export const RIVER_HALF_WIDTH = 4.0;
 export const BRIDGE_WIDTH = 4.6;
 
 /** Winding river from Whispering Woods past the south edge of Emberwood Village into Murkwater Fen. */
@@ -101,10 +101,11 @@ function resampleEven(points: Array<{ x: number; z: number }>, spacing: number):
 
 function buildRiver(): RiverSample[] {
   const even = resampleEven(catmullRom(RIVER_CONTROLS, 22), 2.4);
-  return even.map((p, index) => ({
+  // Constant half width keeps the channel continuous and uniform under every bridge span.
+  return even.map((p) => ({
     x: p.x,
     z: p.z,
-    halfWidth: RIVER_HALF_WIDTH + 0.42 * Math.sin(index * 0.19) + 0.24 * Math.sin(index * 0.47 + 1.1),
+    halfWidth: RIVER_HALF_WIDTH,
   }));
 }
 

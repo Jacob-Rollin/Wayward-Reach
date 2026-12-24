@@ -84,11 +84,8 @@ import type { WorldBuilderThis } from '../world/builders/context';
 import { distanceToWater, dockPlacement, inWaterAt, isOnBridge, isOnDock, RIVER_SAMPLES, WATER_BODIES } from '../world/terrain';
 import { CONTACT_SHADOW_Y, DOCK_Y, FLOOR_Y, GROUND_OVERLAY_OFFSET, ROAD_Y, WATER_Y } from '../world/groundLayers';
 import {
-  getCobbleBumpTexture,
   getCobbleTexture,
-  getGrassBumpTexture,
   getGrassTexture,
-  getRoadBumpTexture,
   getRoadTexture,
 } from '../world/textures';
 import { getBlobShadowGeometry, getBlobShadowMaterial } from '../engine/ContactShadow';
@@ -360,16 +357,22 @@ export class World {
   private flameGroup = new THREE.Group();
   private fireflyPoints!: THREE.Points;
   private fireflyBase!: Float32Array;
-  private terrainMat!: THREE.MeshStandardMaterial;
-  private overlayMat!: THREE.MeshStandardMaterial;
-  private floorOverlayMat!: THREE.MeshStandardMaterial;
+  private terrainMat!: THREE.MeshLambertMaterial;
+  private overlayMat!: THREE.MeshLambertMaterial;
+  private floorOverlayMat!: THREE.MeshLambertMaterial;
   private waterMap: THREE.Texture | null = null;
   private waterBumpMap: THREE.Texture | null = null;
   private waterFoamMat: THREE.Material | null = null;
   private waterFoamMap: THREE.Texture | null = null;
-  private roadMat!: THREE.MeshStandardMaterial;
+  private roadMat!: THREE.MeshLambertMaterial;
   /** Shared time uniform for the instanced grass/wildflower wind sway. */
   readonly clutterWindUniform = { value: 0 };
+  /** Distance-culled grass cell batches registered by buildGrassAndFlowers(). */
+  readonly grassCullBatches: THREE.InstancedMesh[] = [];
+  private readonly grassCullMatrix = new THREE.Matrix4();
+  private readonly grassCullColor = new THREE.Color();
+  private lastGrassCullX = Number.NaN;
+  private lastGrassCullZ = Number.NaN;
   /** Instanced spark emitters (campfire, blacksmith forge) animated in update(). */
   readonly sparkSources: Array<{
     mesh: THREE.InstancedMesh;
@@ -467,46 +470,31 @@ export class World {
     // Ground gets its own textured materials so flat overlays can carry
     // polygonOffset without touching the shared prop shader. All maps are
     // procedural 256x256 CanvasTextures generated once at startup.
+    // Large ground planes use lightweight Lambert shading with the procedural
+    // canvas maps kept intact; no per-pixel bumpMap work on the ground.
     const grassMap = getGrassTexture();
-    const grassBump = getGrassBumpTexture();
-    this.terrainMat = new THREE.MeshStandardMaterial({
+    this.terrainMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: grassMap,
-      bumpMap: grassBump,
-      bumpScale: 0.085,
-      roughness: 0.94,
-      metalness: 0,
       flatShading: true,
     });
-    this.overlayMat = new THREE.MeshStandardMaterial({
+    this.overlayMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: grassMap,
-      bumpMap: grassBump,
-      bumpScale: 0.065,
-      roughness: 0.93,
-      metalness: 0,
       flatShading: true,
       ...GROUND_OVERLAY_OFFSET,
     });
-    this.roadMat = new THREE.MeshStandardMaterial({
+    this.roadMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: getRoadTexture(),
-      bumpMap: getRoadBumpTexture(),
-      bumpScale: 0.1,
-      roughness: 0.9,
-      metalness: 0,
       flatShading: true,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -4,
     });
-    this.floorOverlayMat = new THREE.MeshStandardMaterial({
+    this.floorOverlayMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: getCobbleTexture(),
-      bumpMap: getCobbleBumpTexture(),
-      bumpScale: 0.07,
-      roughness: 0.9,
-      metalness: 0.02,
       flatShading: true,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -574,6 +562,7 @@ export class World {
     this.buildWaterColliders();
     this.buildColliderGrid();
     this.updateChunks(SPAWN_POINTS[0].x, SPAWN_POINTS[0].z);
+    this.updateGrassCulling(SPAWN_POINTS[0].x, SPAWN_POINTS[0].z);
   }
 
   // ---------------------------------------------------------------------------
@@ -587,6 +576,61 @@ export class World {
   /** Slides the 3x3 map-square window around the player (see ChunkStreamer). */
   updateChunks(x: number, z: number): void {
     this.chunkStreamer.update(x, z);
+  }
+
+  /** Hides grass cells outside 38 units and compacts visible tufts inside each cell. */
+  private updateGrassCulling(px: number, pz: number): void {
+    if (this.grassCullBatches.length === 0) return;
+    const moved = !Number.isFinite(this.lastGrassCullX) || (px - this.lastGrassCullX) ** 2 + (pz - this.lastGrassCullZ) ** 2 > 1.0;
+    if (!moved) return;
+    this.lastGrassCullX = px;
+    this.lastGrassCullZ = pz;
+    const cullSq = 38 * 38;
+    for (const mesh of this.grassCullBatches) {
+      const info = mesh.userData.clutterCull as {
+        chunkIndex: number;
+        minX: number;
+        maxX: number;
+        minZ: number;
+        maxZ: number;
+        total: number;
+        baseMatrices: Float32Array;
+        baseColors: Float32Array;
+      };
+      if (!this.chunks[info.chunkIndex].active) {
+        mesh.visible = false;
+        continue;
+      }
+      const nx = Math.max(info.minX, Math.min(px, info.maxX));
+      const nz = Math.max(info.minZ, Math.min(pz, info.maxZ));
+      if ((nx - px) ** 2 + (nz - pz) ** 2 > cullSq) {
+        mesh.visible = false;
+        continue;
+      }
+      let visible = 0;
+      for (let i = 0; i < info.total; i++) {
+        const offset = i * 16;
+        const dx = info.baseMatrices[offset + 12] - px;
+        const dz = info.baseMatrices[offset + 14] - pz;
+        if (dx * dx + dz * dz > cullSq) continue;
+        this.grassCullMatrix.fromArray(info.baseMatrices, offset);
+        mesh.setMatrixAt(visible, this.grassCullMatrix);
+        this.grassCullColor.setRGB(
+          info.baseColors[i * 3],
+          info.baseColors[i * 3 + 1],
+          info.baseColors[i * 3 + 2],
+        );
+        mesh.setColorAt(visible, this.grassCullColor);
+        visible++;
+      }
+      mesh.count = visible;
+      mesh.visible = visible > 0;
+      if (visible > 0) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.computeBoundingSphere();
+      }
+    }
   }
 
   /** Shows or hides the whole world (used by the isolated creator turntable). */
@@ -1494,19 +1538,15 @@ export class World {
       this.colliders.push({ x: gx, z: maxZ, radius: 0.42, tag: 'pasture-gate' });
     }
 
-    // Worn meadow patch and dirt trails inside the fence (textured to match the terrain).
-    const meadowMat = gameMaterial(0xdbe6b8, {
-      roughness: 0.95,
+    // Worn meadow patch and dirt trails inside the fence (cheap Lambert textures).
+    const meadowMat = new THREE.MeshLambertMaterial({
+      color: 0xdbe6b8,
       map: this.terrainMat.map,
-      bumpMap: this.terrainMat.bumpMap,
-      bumpScale: 0.05,
       ...GROUND_OVERLAY_OFFSET,
     });
-    const dirtMat = gameMaterial(0xd8c8a8, {
-      roughness: 0.94,
+    const dirtMat = new THREE.MeshLambertMaterial({
+      color: 0xd8c8a8,
       map: this.roadMat.map,
-      bumpMap: this.roadMat.bumpMap,
-      bumpScale: 0.06,
       ...GROUND_OVERLAY_OFFSET,
     });
     const patchGeo = new THREE.PlaneGeometry(halfW * 2 - 0.4, halfD * 2 - 0.4);
@@ -2159,7 +2199,7 @@ export class World {
     // Ironridge Quarry: rock spires and a broken ore cart.
     const quarry = zoneOf('quarry');
     const spireSpots = [
-      [quarry.x - 32, quarry.z - 12], [quarry.x + 24, quarry.z - 18], [quarry.x - 6, quarry.z + 34],
+      [quarry.x - 32, quarry.z - 12], [quarry.x + 24, quarry.z - 18], [quarry.x - 22, quarry.z + 26],
       [quarry.x + 18, quarry.z - 24],
     ] as const;
     for (const [sx, sz] of spireSpots) {
@@ -3434,6 +3474,7 @@ export class World {
 
   update(dt: number, time: number, options: WorldUpdateOptions): void {
     this.updateChunks(options.playerPos.x, options.playerPos.z);
+    this.updateGrassCulling(options.playerPos.x, options.playerPos.z);
 
     // Fixed 100ms simulation tick, decoupled from the 60 FPS render loop.
     const steps = this.simClock.advance(dt);

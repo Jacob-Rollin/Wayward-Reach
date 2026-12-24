@@ -134,7 +134,7 @@ export function generateResourceLayout(seed: number): WorldLayout {
     const altar = STATIONS.find((station) => station.id === 'altar');
     if (altar && Math.hypot(x - altar.x, z - altar.z) < 7.2 + extra) return false;
     for (const [ox, oz, r] of [
-      [-32, -12, 2.6], [24, -18, 2.6], [-6, 34, 2.6], [18, -24, 2.6], [-10, 12, 2.2],
+      [-32, -12, 2.6], [24, -18, 2.6], [-22, 26, 2.6], [18, -24, 2.6], [-10, 12, 2.2],
     ] as const) {
       if (Math.hypot(x - (quarry.x + ox), z - (quarry.z + oz)) < r + extra) return false;
     }

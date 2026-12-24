@@ -1087,13 +1087,13 @@ export const WORLD_LABELS: WorldLabel[] = [
   label('Whispering Woods', -92, 34, -4, -20, 13.5, 'region'),
   label('Sylvan Ranger Camp', -84, 20, -18, -23, 10.5, 'camp'),
   label('Ironridge Quarry', 102, 14, 2, -18, 13.5, 'region'),
-  label('Highland Dwarf Outpost', 94, 54, -8, 44, 10.5, 'camp'),
+  label('Highland Dwarf Outpost', 100, 46, 6, -4, 10.5, 'camp'),
   label('Goblin Outpost', -80, -62, 0, -26, 13.5, 'region'),
   label('Murkwater Fen', 86, 102, 18, 29, 13.5, 'region'),
   label('Scorched Summit', -38, -108, 0, -26, 13.5, 'region'),
   label('Ashlands Wilderness', 86, -96, -18, -8, 13, 'wild'),
   label('Livestock Pasture', 6, 2, 0, 6, 11, 'camp'),
-  label('Prayer Altar', -5, 37.5, 2, -19, 10.5, 'camp'),
+  label('Prayer Altar', -8, -32.2, 0, -16, 10.5, 'camp'),
   label('Skill Guild Yard', 28, 70, 34, -10, 9.5, 'camp'),
 ];
 
