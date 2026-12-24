@@ -1,0 +1,8 @@
+name = "wayward-reach"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wayward-reach-db"
+database_id = "e2558f15-e79f-45bd-a34c-672eb8239602"
