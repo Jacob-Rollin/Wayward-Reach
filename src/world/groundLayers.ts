@@ -2,10 +2,10 @@
 // share a depth plane with the terrain or with each other.
 export const GROUND_Y = 0.0;
 export const WATER_Y = 0.03;
-/** Stone plaza disc sits cleanly between grass and the raised road strips. */
-export const PLAZA_Y = 0.04;
-export const ROAD_SHOULDER_Y = 0.052;
-export const ROAD_Y = 0.06;
+/** Stone plaza disc sits above the dirt road strips (y = 0.04) for a clean outer edge. */
+export const PLAZA_Y = 0.05;
+export const ROAD_SHOULDER_Y = 0.033;
+export const ROAD_Y = 0.04;
 export const FLOOR_Y = 0.09;
 /** Wooden bridge and fishing-dock deck tops. */
 export const BRIDGE_Y = 0.14;

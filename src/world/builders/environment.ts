@@ -44,7 +44,6 @@ import {
   GROUND_OVERLAY_OFFSET,
 } from '../groundLayers';
 import {
-  getCobbleBumpTexture,
   getCobbleTexture,
   getFoamTexture,
   getWaterBumpTexture,
@@ -349,7 +348,8 @@ export function buildWater(this: WorldBuilderThis): void {
   });
   this.waterFoamMat = foamMat;
   buildRiverRibbon.call(this, 1, WATER_Y, waterMat, 'River');
-  buildBridgeWaterPatch.call(this, waterMat);
+  // The uniform river ribbon runs continuously beneath every bridge deck, so
+  // no separate water patch is needed (and no overlapping seam can appear).
   buildRiverFoamRibbon.call(this, foamMat);
 
   // Lakes and ponds: instanced ellipse discs that follow the same collision shape.
@@ -616,10 +616,27 @@ export function buildBridges(this: WorldBuilderThis): void {
       rail.receiveShadow = true;
       group.add(rail);
     }
-    // Timber pilings at the four corners extending into the river water, with
-    // bright animated shoreline foam collars around each piling.
+    // Solid collision walls along both left and right bridge railings so no
+    // hero can step or slide through the timber rails.
     const cos = Math.cos(bridge.angle);
     const sin = Math.sin(bridge.angle);
+    for (const side of [-1, 1]) {
+      const lx = side * (halfW - 0.1);
+      const x1 = bridge.x + lx * cos + -halfLen * sin;
+      const z1 = bridge.z - lx * sin + -halfLen * cos;
+      const x2 = bridge.x + lx * cos + halfLen * sin;
+      const z2 = bridge.z - lx * sin + halfLen * cos;
+      this.colliders.push({
+        x: x1,
+        z: z1,
+        x2,
+        z2,
+        radius: 0.22,
+        tag: 'bridge-rail',
+      });
+    }
+    // Timber pilings at the four corners extending into the river water, with
+    // bright animated shoreline foam collars around each piling.
     for (const side of [-1, 1]) {
       for (const lz of [-halfLen + 2.2, halfLen - 2.2]) {
         const lx = side * (halfW - 0.22);
@@ -862,8 +879,8 @@ export function buildCobblePlaza(this: WorldBuilderThis): void {
   // polygon-offset material keeps the plaza stable from every camera angle.
   const rng = mulberry32(MAP_SEED ^ 0x77aa33);
   const radius = PLAZA_RADIUS;
-  const segments = 40;
-  const rings = 6;
+  const segments = 56;
+  const rings = 8;
   const palette = [new THREE.Color(0x9a9588), new THREE.Color(0x8b8578), new THREE.Color(0xa8a193), new THREE.Color(0x938d80)];
   const rimPalette = [new THREE.Color(0x7f7a6e), new THREE.Color(0x868075)];
   const positions: number[] = [];
@@ -916,13 +933,9 @@ export function buildCobblePlaza(this: WorldBuilderThis): void {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.computeVertexNormals();
-  const plazaMat = new THREE.MeshStandardMaterial({
+  const plazaMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
     map: getCobbleTexture(),
-    bumpMap: getCobbleBumpTexture(),
-    bumpScale: 0.075,
-    roughness: 0.9,
-    metalness: 0,
     flatShading: true,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -1136,6 +1149,68 @@ export function buildGrassAndFlowers(this: WorldBuilderThis): void {
     this.chunks[chunkIndex].group.add(mesh);
   };
 
+  /** Splits a chunk's grass into 24-unit cells so World can cull every tuft beyond 38 units. */
+  const makeGrassCellBatches = (
+    chunkIndex: number,
+    chunkX0: number,
+    chunkZ0: number,
+    chunkX1: number,
+    chunkZ1: number,
+    items: Array<{ matrix: THREE.Matrix4; color: THREE.Color }>,
+  ): void => {
+    const CELL = 24;
+    const cells = new Map<string, { ci: number; cj: number; items: Array<{ matrix: THREE.Matrix4; color: THREE.Color }> }>();
+    for (const item of items) {
+      const x = item.matrix.elements[12];
+      const z = item.matrix.elements[14];
+      const ci = Math.floor((x - chunkX0) / CELL);
+      const cj = Math.floor((z - chunkZ0) / CELL);
+      const key = `${ci}_${cj}`;
+      let cell = cells.get(key);
+      if (!cell) {
+        cell = { ci, cj, items: [] };
+        cells.set(key, cell);
+      }
+      cell.items.push(item);
+    }
+    for (const [key, cell] of cells) {
+      const count = cell.items.length;
+      const mesh = new THREE.InstancedMesh(meadowGeo, meadowMat, count);
+      mesh.name = `ClutterMeadow-${chunkIndex}-${key}`;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      // Cell meshes are compacted and hidden by distance in World.update();
+      // their bounding sphere is refreshed after each compaction.
+      mesh.frustumCulled = true;
+      const baseMatrices = new Float32Array(count * 16);
+      const baseColors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        mesh.setMatrixAt(i, cell.items[i].matrix);
+        mesh.setColorAt(i, cell.items[i].color);
+        baseMatrices.set(cell.items[i].matrix.elements, i * 16);
+        baseColors[i * 3] = cell.items[i].color.r;
+        baseColors[i * 3 + 1] = cell.items[i].color.g;
+        baseColors[i * 3 + 2] = cell.items[i].color.b;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      const minX = chunkX0 + cell.ci * CELL;
+      const minZ = chunkZ0 + cell.cj * CELL;
+      mesh.userData.clutterCull = {
+        chunkIndex,
+        minX,
+        maxX: Math.min(chunkX1, minX + CELL),
+        minZ,
+        maxZ: Math.min(chunkZ1, minZ + CELL),
+        total: count,
+        baseMatrices,
+        baseColors,
+      };
+      this.chunks[chunkIndex].group.add(mesh);
+      this.grassCullBatches.push(mesh);
+    }
+  };
+
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
   const grassGoal = 210;
@@ -1205,7 +1280,7 @@ export function buildGrassAndFlowers(this: WorldBuilderThis): void {
       made++;
     }
 
-    makeChunkBatch(chunk.index, meadowGeo, meadowMat, meadowItems, 'ClutterMeadow');
+    makeGrassCellBatches(chunk.index, chunk.x0, chunk.z0, chunk.x1, chunk.z1, meadowItems);
     makeChunkBatch(chunk.index, pebbleGeo, pebbleMat, pebbleItems, 'ClutterPebbles');
   }
 }

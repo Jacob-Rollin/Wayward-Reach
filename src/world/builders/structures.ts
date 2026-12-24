@@ -490,7 +490,7 @@ export function buildFurnaceProp(this: WorldBuilderThis): void {
 }
 
 export function buildAnvilProp(this: WorldBuilderThis, st: (typeof STATIONS)[number] = STATION_BY_ID.get('anvil')!): void {
-  const face = st.id === 'dwarf_anvil' ? { x: 88, z: 50 } : VILLAGE_CENTER;
+  const face = st.id === 'dwarf_anvil' ? { x: 94, z: 42 } : VILLAGE_CENTER;
   const group = new THREE.Group();
   group.name = st.id === 'dwarf_anvil' ? 'Station-DwarfAnvil' : 'Station-Anvil';
   group.position.set(st.x, 0, st.z);
@@ -633,7 +633,7 @@ export function buildBankChestProp(this: WorldBuilderThis, st: (typeof STATIONS)
   const group = new THREE.Group();
   group.name = st.id === 'bank_dwarf' ? 'Station-DwarfBank' : 'Station-Bank';
   group.position.set(st.x, 0, st.z);
-  const face = st.id === 'bank_dwarf' ? { x: 101, z: 53.5 } : VILLAGE_CENTER;
+  const face = st.id === 'bank_dwarf' ? { x: 107, z: 45.5 } : VILLAGE_CENTER;
   group.rotation.y = Math.atan2(face.x - st.x, face.z - st.z);
   this.root.add(group);
   const wood = gameMaterial(0x6f4a2d, { roughness: 0.82 });
