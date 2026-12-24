@@ -1,0 +1,9 @@
+name: import-source
+on: push
+permissions:
+  contents: write
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo waiting for archive URL
