@@ -15,7 +15,10 @@ import type { GearTier, ShieldTier } from './types';
 
 export const BLOCK_BASE_WINDOW = 0.22;
 export const BLOCK_COOLDOWN = 1.2;
-export const GUARD_MOVE_FACTOR = 0.55;
+/** Speed multipliers while an upper-body action is active; none of them stop movement. */
+export const GUARD_MOVE_FACTOR = 0.75;
+export const ATTACK_MOVE_FACTOR = 1;
+export const INTERACT_MOVE_FACTOR = 1;
 export const GUARD_INVULN = 0.7;
 
 /** Timed parry window for the equipped shield. */

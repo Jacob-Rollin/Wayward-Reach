@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { applyRimLighting } from '../game/Character';
 
 /**
  * Collapses every rigid group of a character rig into one vertex-coloured mesh
@@ -8,15 +7,11 @@ import { applyRimLighting } from '../game/Character';
  * still moves limbs, heads and weapons. Non-opaque helper meshes (warning
  * rings, telegraphs) are left untouched.
  */
-export function bakeRigidGroups(root: THREE.Object3D, material?: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  const skinMat = material ?? new THREE.MeshStandardMaterial({
+export function bakeRigidGroups(root: THREE.Object3D, material?: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
+  const skinMat = material ?? new THREE.MeshLambertMaterial({
     vertexColors: true,
-    roughness: 0.82,
-    metalness: 0.04,
     flatShading: true,
   });
-  // Enemies and bosses get the same subtle cool Fresnel rim as the hero.
-  applyRimLighting(skinMat, 0xb6e2ff, 0.2);
   const groups: THREE.Object3D[] = [];
   root.traverse((object) => {
     if (object !== root) groups.push(object);
@@ -28,14 +23,14 @@ export function bakeRigidGroups(root: THREE.Object3D, material?: THREE.MeshStand
     for (const child of group.children) {
       if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh) continue;
       if (Array.isArray(child.material)) continue;
-      const mat = child.material as THREE.MeshStandardMaterial;
+      const mat = child.material as THREE.MeshLambertMaterial;
       if (mat.transparent || (mat.opacity ?? 1) < 0.985 || !mat.color) continue;
       meshes.push(child);
     }
     if (meshes.length === 0) continue;
     const geometries: THREE.BufferGeometry[] = [];
     for (const mesh of meshes) {
-      const mat = mesh.material as THREE.MeshStandardMaterial;
+      const mat = mesh.material as THREE.MeshLambertMaterial;
       const base = mat.color;
       const emissive = mat.emissive;
       const glow = emissive ? (mat.emissiveIntensity ?? 0) * 0.45 : 0;
@@ -69,7 +64,7 @@ export function bakeRigidGroups(root: THREE.Object3D, material?: THREE.MeshStand
     if (!mergedGeometry) continue;
     const merged = new THREE.Mesh(mergedGeometry, skinMat);
     merged.name = 'RigPart';
-    merged.castShadow = true;
+    merged.castShadow = false;
     merged.receiveShadow = false;
     for (const mesh of meshes) mesh.removeFromParent();
     group.add(merged);

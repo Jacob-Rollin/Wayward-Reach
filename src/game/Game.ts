@@ -15,7 +15,7 @@ import {
   type StationKind,
   type ZoneId,
 } from './config';
-import { PlayerCharacter, gameMaterial } from './Character';
+import { ACTION_STATE, PlayerCharacter, gameMaterial, type ActionState, type MoveState } from './Character';
 import type { InputManager } from './Input';
 import { Enemy } from './Enemy';
 import { Boss } from './Boss';
@@ -120,6 +120,8 @@ import {
   FixedStepClock,
   BLOCK_COOLDOWN,
   GUARD_MOVE_FACTOR,
+  ATTACK_MOVE_FACTOR,
+  INTERACT_MOVE_FACTOR,
   parryWindowFor,
   guardReductionFor,
   isParryReady,
@@ -175,6 +177,7 @@ export interface GameEvents {
   onHomeTeleport?: (progress: number, active: boolean, cooldown: number) => void;
   onLocation?: (name: string, danger: boolean, pvp?: boolean) => void;
   onSaveCheckpoint?: (reason: 'bank' | 'level-up' | 'boss' | 'pvp-death') => void;
+  onPerf?: (fps: number, frameMs: number, calls: number, triangles: number, visible: boolean) => void;
 }
 
 interface RemoteAvatar {
@@ -418,7 +421,13 @@ export class Game {
 
   private elapsed = 0;
   private lastMillis = 0;
+  private rafId = 0;
+  private disposed = false;
   private perfTime = 0;
+  private perfFpsFrames = 0;
+  private perfFpsClock = 0;
+  private perfFrameMsTotal = 0;
+  private perfFrameMsCount = 0;
 
   private scratchA = new THREE.Vector3();
   private scratchB = new THREE.Vector3();
@@ -447,7 +456,6 @@ export class Game {
 
     this.world = new World(this.scene);
     this.buildPreviewRig();
-    this.sceneRenderer.onLowPower = () => this.world.setLowPowerMode(true);
     this.sparkSystem = new SparkPool(this.scene);
     this.arrowSystem = new ArrowPool(this.scene);
     this.groundLoot = new GroundLootSystem(this.scene);
@@ -487,12 +495,38 @@ export class Game {
     this.character = new PlayerCharacter(this.scene, PLAYER_THEMES[0]);
     this.scene.add(this.character.root);
     this.character.root.position.set(SPAWN_POINTS[0].x, 0, SPAWN_POINTS[0].z);
+    // Three.js renders transparent double-sided materials in two passes by
+    // default. A single pass keeps rings, trails and glows at half the draws.
+    this.scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.Points)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true;
+      }
+    });
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
 
-    this.renderer.setAnimationLoop((millis) => this.frame(millis));
+    // Touch action buttons fire inside the pointerdown handler instead of
+    // waiting for the next animation frame.
+    this.input.onAttackPressed = () => this.handleAttackPressedImmediate();
+    this.input.onInteractPressed = () => this.handleInteractPressedImmediate();
+    this.input.onRationPressed = () => this.handleRationPressedImmediate();
+    this.input.onBlockPressed = () => this.handleBlockPressedImmediate();
+
+    this.rafId = window.requestAnimationFrame(this.loop);
   }
+
+  /** Single strict rAF loop: one pending id, cleared on dispose. */
+  private readonly loop = (millis: number): void => {
+    this.rafId = 0;
+    if (this.disposed) return;
+    this.frame(millis);
+    if (!this.disposed && this.rafId === 0) {
+      this.rafId = window.requestAnimationFrame(this.loop);
+    }
+  };
 
   // ---------------------------------------------------------------------------
   // Compatibility accessors for engine-owned state (also used by QA hooks)
@@ -510,7 +544,7 @@ export class Game {
     return this.sparkSystem.geo;
   }
 
-  private get arrowMat(): THREE.MeshStandardMaterial {
+  private get arrowMat(): THREE.MeshLambertMaterial {
     return this.arrowSystem.material;
   }
 
@@ -697,8 +731,7 @@ export class Game {
 
     const spawn = SPAWN_POINTS[((slot % SPAWN_POINTS.length) + SPAWN_POINTS.length) % SPAWN_POINTS.length];
     this.character.setDowned(false);
-    this.character.isAttacking = false;
-    this.character.trail.clear();
+    this.character.cancelAction();
     this.character.root.visible = true;
     this.character.root.position.set(spawn.x, 0, spawn.z);
     this.character.root.rotation.y = spawn.yaw;
@@ -902,8 +935,7 @@ export class Game {
     this.alive = false;
     this.downed = false;
     this.character.setDowned(false);
-    this.character.isAttacking = false;
-    this.character.trail.clear();
+    this.character.cancelAction();
     this.character.root.position.set(SPAWN_POINTS[0].x, 0, SPAWN_POINTS[0].z);
     this.character.root.rotation.y = 0;
     this.character.setLocomotion('idle');
@@ -2205,6 +2237,8 @@ export class Game {
   // ---------------------------------------------------------------------------
 
   private frame(millis: number): void {
+    // Measures the real JS work for this frame: update logic plus render submit.
+    const frameStart = performance.now();
     const now = millis / 1000;
     let dt = this.lastMillis === 0 ? 0.016 : now - this.lastMillis;
     this.lastMillis = now;
@@ -2233,7 +2267,9 @@ export class Game {
       }
       if (!this.playing) {
         this.character.root.position.set(SPAWN_POINTS[0].x, 0, SPAWN_POINTS[0].z);
-        this.character.root.rotation.y = this.menuTime * 0.38 + this.previewSpin;
+        // Creator preview faces the camera by default. It only turns when the
+        // player drags the turntable, so it never drifts into a back view.
+        this.character.root.rotation.y = this.previewSpin;
       }
     }
 
@@ -2275,17 +2311,29 @@ export class Game {
     this.updateBossBar();
 
     this.sceneRenderer.render(dt);
-    this.trackPerformance(dt);
+    this.perfFrameMsTotal += performance.now() - frameStart;
+    this.perfFrameMsCount += 1;
+
+    // Debug readout: sample FPS, frame time, draw calls and triangles at 4 Hz.
+    const perfNow = millis / 1000;
+    if (this.perfFpsClock === 0) this.perfFpsClock = perfNow;
+    this.perfFpsFrames += 1;
+    const perfElapsed = perfNow - this.perfFpsClock;
+    if (perfElapsed >= 0.25) {
+      const fps = this.perfFpsFrames / perfElapsed;
+      const frameMs = this.perfFrameMsCount > 0 ? this.perfFrameMsTotal / this.perfFrameMsCount : 0;
+      this.perfFpsFrames = 0;
+      this.perfFpsClock = perfNow;
+      this.perfFrameMsTotal = 0;
+      this.perfFrameMsCount = 0;
+      const info = this.renderer.info.render;
+      this.events.onPerf?.(fps, frameMs, info.calls, info.triangles, this.playing);
+    }
   }
 
-  /** Lowers the render resolution when a device cannot hold a smooth frame rate. */
-  private trackPerformance(_dt: number): void {
-    this.sceneRenderer.trackPerformance(this.playing && !this.paused);
-  }
-
-  /** True once the adaptive FPS guard has started lowering resolution (QA helper). */
+  /** The adaptive resolution guard was removed; kept for QA compatibility. */
   get fpsGuardEngaged(): boolean {
-    return this.sceneRenderer.fpsGuardActive;
+    return false;
   }
 
   get simulationTicks(): number {
@@ -2364,10 +2412,7 @@ export class Game {
     const move = this.input.getMovement();
     if (this.homeChannel > 0) {
       if (move.active || this.guardHeld || attackPressed || interactPressed || blockPressed) {
-        this.homeChannel = 0;
-        this.events.onToast?.('Home Teleport interrupted');
-        this.floatAbovePlayer('Teleport cancelled', 'info');
-        this.emitHome(true);
+        this.interruptHomeChannel();
       } else {
         this.homeChannel -= dt;
         this.emitHome();
@@ -2387,6 +2432,8 @@ export class Game {
     }
 
     const guarding = this.guardHeld && this.blockCooldown <= 0;
+    // Movement always runs. Upper-body actions only apply a speed multiplier.
+    const actionMoveFactor = this.actionMoveFactor();
     if (move.active) {
       const yaw = this.cameraYaw;
       const forwardX = -Math.sin(yaw);
@@ -2400,7 +2447,7 @@ export class Game {
         dx /= length;
         dz /= length;
         const speedBuff = this.buffs.speed > 0 ? SPEED_POTION_MULT : 1;
-        const moveSpeed = RUN_SPEED * clamp(move.magnitude, 0, 1) * (this.character.isAttacking ? 0.4 : 1) * (guarding ? GUARD_MOVE_FACTOR : 1) * speedBuff;
+        const moveSpeed = RUN_SPEED * clamp(move.magnitude, 0, 1) * actionMoveFactor * speedBuff;
         if (!this.character.isAttacking) {
           this.facing = dampAngle(this.facing, Math.atan2(dx, dz), 15, dt);
         }
@@ -2441,11 +2488,7 @@ export class Game {
     }
     this.world.resolveMovement(position, 0, 0, PLAYER_RADIUS);
 
-    this.currentTarget = this.world.findInteraction(position, this.skills, this.upgrades);
-    const nearbyDrop = this.findDropInteraction(position);
-    if (nearbyDrop && (!this.currentTarget || nearbyDrop.distance <= this.currentTarget.distance + 0.5)) {
-      this.currentTarget = nearbyDrop;
-    }
+    this.refreshInteractionTarget(position);
     // Tapping a station in the world opens it only when the hero is next to it.
     const tap = this.input.consumeTap();
     let tappedStation = false;
@@ -2459,9 +2502,8 @@ export class Game {
     if (interactPressed && this.currentTarget) this.useInteraction(this.currentTarget);
     if (attackPressed && !guarding && !tappedStation) this.startCombatAttack(null, null);
 
-    const attacking = this.character.isAttacking;
     const speedBuffNow = this.buffs.speed > 0 ? SPEED_POTION_MULT : 1;
-    const actualSpeed = move.active ? RUN_SPEED * clamp(move.magnitude, 0, 1) * (attacking ? 0.4 : 1) * (guarding ? GUARD_MOVE_FACTOR : 1) * speedBuffNow : 0;
+    const actualSpeed = move.active ? RUN_SPEED * clamp(move.magnitude, 0, 1) * actionMoveFactor * speedBuffNow : 0;
     this.character.root.position.set(position.x, 0, position.z);
     this.character.root.rotation.y = this.facing;
     this.character.setLocomotion(move.active ? 'run' : 'idle');
@@ -2483,6 +2525,57 @@ export class Game {
 
     this.updateLocation(false);
     this.tickStateSending(dt);
+  }
+
+  /** Lower-body speed multiplier while an upper-body action is active. */
+  private actionMoveFactor(): number {
+    if (this.character.actionState === ACTION_STATE.BLOCKING) return GUARD_MOVE_FACTOR;
+    if (this.character.actionState === ACTION_STATE.ATTACKING) return ATTACK_MOVE_FACTOR;
+    if (this.character.actionState === ACTION_STATE.INTERACTING) return INTERACT_MOVE_FACTOR;
+    return 1;
+  }
+
+  /** Recomputes the nearest interaction target for the hero's current position. */
+  private refreshInteractionTarget(position = this.character.root.position): InteractionTarget | null {
+    let target = this.world.findInteraction(position, this.skills, this.upgrades);
+    const nearbyDrop = this.findDropInteraction(position);
+    if (nearbyDrop && (!target || nearbyDrop.distance <= target.distance + 0.5)) target = nearbyDrop;
+    this.currentTarget = target;
+    return target;
+  }
+
+  private interruptHomeChannel(): void {
+    this.homeChannel = 0;
+    this.events.onToast?.('Home Teleport interrupted');
+    this.floatAbovePlayer('Teleport cancelled', 'info');
+    this.emitHome(true);
+  }
+
+  // Immediate touch-button handlers: called synchronously from pointerdown.
+  // They do not depend on the frame loop, so running never delays them.
+  private handleAttackPressedImmediate(): void {
+    if (!this.playing || this.paused || this.downed || !this.alive) return;
+    if (this.homeChannel > 0) this.interruptHomeChannel();
+    const guarding = this.guardHeld && this.blockCooldown <= 0;
+    if (guarding || this.character.isAttacking) return;
+    this.startCombatAttack(null, null);
+  }
+
+  private handleInteractPressedImmediate(): void {
+    if (!this.playing || this.paused || this.downed || !this.alive || this.character.isAttacking) return;
+    if (this.homeChannel > 0) this.interruptHomeChannel();
+    const target = this.refreshInteractionTarget();
+    if (target) this.useInteraction(target);
+  }
+
+  private handleRationPressedImmediate(): void {
+    if (!this.playing || this.paused) return;
+    this.useRation();
+  }
+
+  private handleBlockPressedImmediate(): void {
+    if (!this.playing || this.paused || this.downed || !this.alive) return;
+    this.updateGuardState(0, true);
   }
 
   private tickStateSending(dt: number): void {
@@ -2938,7 +3031,7 @@ export class Game {
   }
 
   private beginSwing(mode: 'combat' | 'ranged' | 'gather', withTrail: boolean, aimedEnemy: Enemy | null, aimedBoss: Boss | null): void {
-    this.character.attack(withTrail);
+    this.character.attack(withTrail, mode === 'gather' ? 'interacting' : 'attacking');
     this.attackMode = mode;
     this.pendingHit = mode === 'combat';
     this.aimedEnemy = aimedEnemy;
@@ -3924,8 +4017,7 @@ export class Game {
     this.homeChannel = 0;
     this.character.setGuarding(false);
     this.character.setDowned(false);
-    this.character.isAttacking = false;
-    this.character.trail.clear();
+    this.character.cancelAction();
     this.character.root.position.set(spawn.x, 0, spawn.z);
     this.world.resolveMovement(this.character.root.position, 0, 0, PLAYER_RADIUS, true);
     this.facing = spawn.yaw;
@@ -4250,6 +4342,17 @@ export class Game {
     glow.renderOrder = -2;
     rig.add(glow);
 
+    // Bright studio key and cool fill lights keep the creator hero clearly
+    // readable. They live in the preview rig, so they switch off in the world.
+    const previewKey = new THREE.DirectionalLight(0xfff2da, 3.6);
+    previewKey.position.set(2.4, 5.6, 7.4);
+    previewKey.target.position.set(0, 1.15, 0);
+    rig.add(previewKey, previewKey.target);
+    const previewFill = new THREE.DirectionalLight(0xcfe8ff, 1.8);
+    previewFill.position.set(-3.6, 3.2, 5.4);
+    previewFill.target.position.set(0, 1.05, 0);
+    rig.add(previewFill, previewFill.target);
+
     rig.traverse((object) => {
       if (object instanceof THREE.Mesh) object.castShadow = false;
     });
@@ -4281,6 +4384,16 @@ export class Game {
   /** True when the start-screen turntable is shown instead of the world. */
   get creatorTurntableActive(): boolean {
     return this.previewActive === true;
+  }
+
+  /** Current world graphics quality: clean Low or textured High. */
+  get graphicsQuality(): 'low' | 'high' {
+    return this.world.quality;
+  }
+
+  /** Switches world materials in place; player position and world state stay unchanged. */
+  setGraphicsQuality(quality: 'low' | 'high'): void {
+    this.world.setGraphicsQuality(quality);
   }
 
   /** Updates the live 3D creator preview before the player enters the world. */
@@ -4414,6 +4527,16 @@ export class Game {
 
   get playerFacing(): number {
     return this.facing;
+  }
+
+  /** Lower-body movement state (idle / running), independent from actions. */
+  get moveState(): MoveState {
+    return this.character.moveState;
+  }
+
+  /** Upper-body action state (none / attacking / blocking / interacting). */
+  get actionState(): ActionState {
+    return this.character.actionState;
   }
 
   get cameraInfo(): { yaw: number; pitch: number; distance: number } {
@@ -4633,7 +4756,11 @@ export class Game {
   }
 
   dispose(): void {
-    this.renderer.setAnimationLoop(null);
+    this.disposed = true;
+    if (this.rafId !== 0) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
     this.clearRemotes();
     this.character.dispose();
     this.world.dispose();

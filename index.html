@@ -21,8 +21,9 @@
 
     <!-- ============================== HUD ============================== -->
     <div id="hud" aria-hidden="true">
+      <div id="perf-pill" class="perf-pill" role="status" aria-live="off" hidden>FPS: -- | Calls: --</div>
       <div class="hud-top">
-        <button id="hero-card" class="hud-panel hero-card" type="button" aria-label="Open Character Drawer" aria-haspopup="dialog" title="Character Drawer (Tab / I)">
+        <button id="hero-card" class="hud-panel hero-card" type="button" tabindex="-1" aria-label="Open Character Drawer" aria-haspopup="dialog" title="Character Drawer (Tab / I)">
           <div class="hero-avatar" id="hud-avatar" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6l-7-3Z" />
@@ -64,7 +65,7 @@
         </button>
 
         <div class="hud-right">
-          <button id="room-chip" class="room-chip" type="button" hidden aria-label="Open party panel">
+          <button id="room-chip" class="room-chip" type="button" tabindex="-1" hidden aria-label="Open party panel">
             <span class="room-chip-dot"></span>
             <span id="room-chip-label" class="room-chip-label">World</span>
             <strong id="room-chip-code">OPEN</strong>
@@ -73,7 +74,7 @@
           </button>
           <div id="net-status" class="net-status"><span class="status-dot"></span><span id="net-status-text">Solo</span></div>
           <div class="hud-buttons">
-            <button id="ration-chip" class="hud-pill ration-chip" type="button" aria-label="Eat best food" title="Eat best food (R)">
+            <button id="ration-chip" class="hud-pill ration-chip" type="button" tabindex="-1" aria-label="Eat best food" title="Eat best food (R)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M5 14c0-4.4 3.1-8 7-8s7 3.6 7 8c0 2.6-1.4 4.5-3 5.5H8c-1.6-1-3-2.9-3-5.5Z" />
                 <path d="M8 19.5h8M9.5 22h5M12 3v3" />
@@ -81,13 +82,13 @@
               <span>Food</span>
               <b id="ration-count">0</b>
             </button>
-            <button id="chat-toggle" class="hud-pill icon-pill chat-toggle" type="button" aria-label="Open Quick Chat" aria-haspopup="dialog" aria-expanded="false" title="Quick Chat (C / D-Pad Up)">
+            <button id="chat-toggle" class="hud-pill icon-pill chat-toggle" type="button" tabindex="-1" aria-label="Open Quick Chat" aria-haspopup="dialog" aria-expanded="false" title="Quick Chat (C / D-Pad Up)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 3.5V17H4.5A1.5 1.5 0 0 1 3 15.5V7a1.5 1.5 0 0 1 1.5-1.5Z" />
                 <path d="M7.5 9.5h9M7.5 12.8h6" />
               </svg>
             </button>
-            <button id="skills-toggle" class="hud-pill skills-toggle" type="button" aria-label="Open Character Drawer" aria-pressed="false" title="Character Drawer (Tab / I)">
+            <button id="skills-toggle" class="hud-pill skills-toggle" type="button" tabindex="-1" aria-label="Open Character Drawer" aria-pressed="false" title="Character Drawer (Tab / I)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M4 19V5m0 14h16M7 15l3.2-4 3 2.4L18 7" />
                 <circle cx="7" cy="15" r="1.1" fill="currentColor" stroke="none" />
@@ -97,13 +98,13 @@
               </svg>
               <span>Character</span>
             </button>
-            <button id="minimap-toggle" class="hud-pill icon-pill minimap-toggle" type="button" aria-label="Toggle mini-map" aria-pressed="true" title="Mini-map">
+            <button id="minimap-toggle" class="hud-pill icon-pill minimap-toggle" type="button" tabindex="-1" aria-label="Toggle mini-map" aria-pressed="true" title="Mini-map">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Z" />
                 <path d="M9 4v14M15 6v14" />
               </svg>
             </button>
-            <button id="home-teleport-btn" class="hud-pill home-teleport-btn" type="button" aria-label="Home Teleport to Emberwood Village" title="Home Teleport (H)">
+            <button id="home-teleport-btn" class="hud-pill home-teleport-btn" type="button" tabindex="-1" aria-label="Home Teleport to Emberwood Village" title="Home Teleport (H)">
               <i id="home-teleport-ring" class="home-ring" aria-hidden="true"></i>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3v6m0 0L8.5 5.5M12 9l3.5-3.5" />
@@ -111,7 +112,7 @@
               </svg>
               <span id="home-teleport-label">Home</span>
             </button>
-            <button id="settings-toggle" class="hud-pill icon-pill settings-toggle" type="button" aria-label="Open settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu" title="Settings">
+            <button id="settings-toggle" class="hud-pill icon-pill settings-toggle" type="button" tabindex="-1" aria-label="Open settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu" title="Settings">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3.1" />
                 <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08c.26.63.86 1.04 1.54 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03Z" />
@@ -124,7 +125,7 @@
       <div id="settings-menu" class="settings-menu" hidden role="dialog" aria-label="Settings">
         <div class="settings-head">
           <span class="eyebrow">SETTINGS</span>
-          <button id="settings-close" class="icon-button settings-close" type="button" aria-label="Close settings">
+          <button id="settings-close" class="icon-button settings-close" type="button" tabindex="-1" aria-label="Close settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </div>
@@ -135,17 +136,37 @@
             <span id="settings-save-state" class="settings-save-state">Progress saves to your account automatically.</span>
           </div>
           <div class="settings-account-actions">
-            <button id="settings-save" class="btn btn-secondary btn-small" type="button">Save Now</button>
-            <button id="settings-signout" class="btn btn-ghost btn-small" type="button">Sign Out</button>
+            <button id="settings-save" class="btn btn-secondary btn-small" type="button" tabindex="-1">Save Now</button>
+            <button id="settings-signout" class="btn btn-ghost btn-small" type="button" tabindex="-1">Sign Out</button>
           </div>
+        </div>
+        <div class="settings-row">
+          <div class="settings-copy">
+            <strong>Graphics: Low / High</strong>
+            <span>Low: clean fast style · High: textures and grass tufts</span>
+          </div>
+          <button id="graphics-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Toggle graphics quality between Low and High" aria-pressed="false">
+            <span id="graphics-toggle-state" class="toggle-state">Low</span>
+            <span class="toggle-track"><i class="toggle-knob"></i></span>
+          </button>
         </div>
         <div class="settings-row">
           <div class="settings-copy">
             <strong>Touch controls</strong>
             <span>Show the joystick and action buttons</span>
           </div>
-          <button id="touch-toggle" class="toggle-switch" type="button" aria-label="Show or hide touch controls" aria-pressed="false">
+          <button id="touch-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Show or hide touch controls" aria-pressed="false">
             <span id="touch-toggle-state" class="toggle-state">Off</span>
+            <span class="toggle-track"><i class="toggle-knob"></i></span>
+          </button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-copy">
+            <strong>Performance readout</strong>
+            <span>Show live FPS and draw calls</span>
+          </div>
+          <button id="perf-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Show or hide performance readout" aria-pressed="true">
+            <span id="perf-toggle-state" class="toggle-state">On</span>
             <span class="toggle-track"><i class="toggle-knob"></i></span>
           </button>
         </div>
@@ -154,7 +175,7 @@
             <strong>Sound effects</strong>
             <span>Synthesized combat, gathering and UI sounds</span>
           </div>
-          <button id="sound-toggle" class="toggle-switch" type="button" aria-label="Turn sound effects on or off" aria-pressed="true">
+          <button id="sound-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Turn sound effects on or off" aria-pressed="true">
             <span id="sound-toggle-state" class="toggle-state">On</span>
             <span class="toggle-track"><i class="toggle-knob"></i></span>
           </button>
@@ -180,7 +201,7 @@
         <span>WILDERNESS — PVP ENABLED</span>
       </div>
 
-      <div id="minimap-wrap" class="minimap-wrap" role="button" tabindex="0" aria-label="Open full-screen world map" title="Open world map (M)" hidden>
+      <div id="minimap-wrap" class="minimap-wrap" role="button" tabindex="-1" aria-label="Open full-screen world map" title="Open world map (M)" hidden>
         <canvas id="minimap-canvas" width="220" height="220" aria-hidden="true"></canvas>
         <span class="minimap-you-pill" aria-hidden="true">You Are Here</span>
         <span id="minimap-compass" class="minimap-compass" aria-hidden="true">N</span>
@@ -209,7 +230,7 @@
           </div>
           <div class="worldmap-head-actions">
             <span class="worldmap-hint">Drag to pan · Pinch or +/− to zoom · <kbd>M</kbd> / <kbd>B</kbd> close</span>
-            <button id="worldmap-close" class="worldmap-close" type="button" aria-label="Close world map">
+            <button id="worldmap-close" class="worldmap-close" type="button" tabindex="-1" aria-label="Close world map">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
               <span>Close</span>
             </button>
@@ -241,9 +262,9 @@
             <span class="legend-item"><i class="legend-swatch legend-wild"></i>Wilderness</span>
           </div>
           <div class="worldmap-zoom" role="group" aria-label="Map zoom controls">
-            <button id="worldmap-zoom-out" class="worldmap-zoom-btn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
-            <button id="worldmap-zoom-in" class="worldmap-zoom-btn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
-            <button id="worldmap-recenter" class="worldmap-recenter-btn" type="button" title="Show the whole world">Whole Map</button>
+            <button id="worldmap-zoom-out" class="worldmap-zoom-btn" type="button" tabindex="-1" aria-label="Zoom out" title="Zoom out">−</button>
+            <button id="worldmap-zoom-in" class="worldmap-zoom-btn" type="button" tabindex="-1" aria-label="Zoom in" title="Zoom in">+</button>
+            <button id="worldmap-recenter" class="worldmap-recenter-btn" type="button" tabindex="-1" title="Show the whole world">Whole Map</button>
           </div>
         </footer>
       </div>
@@ -263,22 +284,22 @@
             <p class="eyebrow">RUNESCAPE-STYLE CHAT</p>
             <strong id="quickchat-title">Quick Chat</strong>
           </div>
-          <button id="quickchat-close" class="icon-button quickchat-close" type="button" aria-label="Close Quick Chat">
+          <button id="quickchat-close" class="icon-button quickchat-close" type="button" tabindex="-1" aria-label="Close Quick Chat">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </header>
         <div class="quickchat-radial" role="group" aria-label="Quick phrases">
-          <button class="quickchat-phrase" type="button" data-chat-phrase="Follow me!">Follow me!</button>
-          <button class="quickchat-phrase" type="button" data-chat-phrase="Boss fight!">Boss fight!</button>
-          <button class="quickchat-phrase" type="button" data-chat-phrase="Need food!">Need food!</button>
-          <button class="quickchat-phrase" type="button" data-chat-phrase="Nice parry!">Nice parry!</button>
-          <button class="quickchat-phrase" type="button" data-chat-phrase="Trade?">Trade?</button>
-          <button class="quickchat-phrase" type="button" data-chat-phrase="On my way!">On my way!</button>
+          <button class="quickchat-phrase" type="button" tabindex="-1" data-chat-phrase="Follow me!">Follow me!</button>
+          <button class="quickchat-phrase" type="button" tabindex="-1" data-chat-phrase="Boss fight!">Boss fight!</button>
+          <button class="quickchat-phrase" type="button" tabindex="-1" data-chat-phrase="Need food!">Need food!</button>
+          <button class="quickchat-phrase" type="button" tabindex="-1" data-chat-phrase="Nice parry!">Nice parry!</button>
+          <button class="quickchat-phrase" type="button" tabindex="-1" data-chat-phrase="Trade?">Trade?</button>
+          <button class="quickchat-phrase" type="button" tabindex="-1" data-chat-phrase="On my way!">On my way!</button>
           <span class="quickchat-hub" aria-hidden="true">Say</span>
         </div>
         <form id="quickchat-form" class="quickchat-form">
           <input id="quickchat-input" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Type a message…" aria-label="Custom chat message" />
-          <button id="quickchat-send" class="btn btn-primary btn-small" type="submit">Send</button>
+          <button id="quickchat-send" class="btn btn-primary btn-small" type="submit" tabindex="-1">Send</button>
         </form>
       </section>
     </div>
@@ -289,17 +310,17 @@
           <p class="eyebrow">SHARED OPEN WORLD</p>
           <strong>Wayward Reach <span id="coop-room-code">OPEN</span></strong>
         </div>
-        <button id="coop-close" class="icon-button" type="button" aria-label="Close party panel">
+        <button id="coop-close" class="icon-button" type="button" tabindex="-1" aria-label="Close party panel">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
       </header>
       <div id="coop-roster" class="roster-list"></div>
       <div class="coop-actions">
-        <button id="coop-copy" class="btn btn-secondary btn-small" type="button">
+        <button id="coop-copy" class="btn btn-secondary btn-small" type="button" tabindex="-1">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1 1" /><path d="M14 11a5 5 0 0 0-7.1 0l-2 2A5 5 0 0 0 12 20.1l1-1" /></svg>
           <span id="coop-copy-text">Copy game link</span>
         </button>
-        <button id="coop-leave" class="btn btn-ghost btn-small" type="button">Sign Out</button>
+        <button id="coop-leave" class="btn btn-ghost btn-small" type="button" tabindex="-1">Sign Out</button>
       </div>
     </aside>
 
@@ -310,15 +331,15 @@
           <p id="craft-eyebrow" class="eyebrow">CHARACTER DRAWER</p>
           <strong id="craft-goal">Emberwood Village · 0 of 6 boss trophies</strong>
         </div>
-        <button id="craft-close" class="icon-button" type="button" aria-label="Close Character Drawer">
+        <button id="craft-close" class="icon-button" type="button" tabindex="-1" aria-label="Close Character Drawer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
       </header>
       <nav id="drawer-tabs" class="drawer-tabs" role="tablist" aria-label="Character tabs">
-        <button type="button" class="drawer-tab active" role="tab" data-tab="backpack" aria-selected="true">Backpack</button>
-        <button type="button" class="drawer-tab" role="tab" data-tab="worn" aria-selected="false">Worn Equipment</button>
-        <button type="button" class="drawer-tab" role="tab" data-tab="skills" aria-selected="false">Skills</button>
-        <button type="button" class="drawer-tab" role="tab" data-tab="quests" aria-selected="false">Quests</button>
+        <button type="button" tabindex="-1" class="drawer-tab active" role="tab" data-tab="backpack" aria-selected="true">Backpack</button>
+        <button type="button" tabindex="-1" class="drawer-tab" role="tab" data-tab="worn" aria-selected="false">Worn Equipment</button>
+        <button type="button" tabindex="-1" class="drawer-tab" role="tab" data-tab="skills" aria-selected="false">Skills</button>
+        <button type="button" tabindex="-1" class="drawer-tab" role="tab" data-tab="quests" aria-selected="false">Quests</button>
       </nav>
 
       <div id="tab-skills" class="drawer-panel" data-panel="skills" hidden>
@@ -366,10 +387,10 @@
           </div>
         </div>
         <div class="backpack-actions-buttons">
-          <button id="backpack-action-use" class="btn btn-secondary btn-small" type="button">Use</button>
-          <button id="backpack-action-drop1" class="btn btn-primary btn-small" type="button">Drop</button>
-          <button id="backpack-action-dropall" class="btn btn-secondary btn-small" type="button">Drop All</button>
-          <button id="backpack-action-cancel" class="btn btn-ghost btn-small" type="button">Cancel</button>
+          <button id="backpack-action-use" class="btn btn-secondary btn-small" type="button" tabindex="-1">Use</button>
+          <button id="backpack-action-drop1" class="btn btn-primary btn-small" type="button" tabindex="-1">Drop</button>
+          <button id="backpack-action-dropall" class="btn btn-secondary btn-small" type="button" tabindex="-1">Drop All</button>
+          <button id="backpack-action-cancel" class="btn btn-ghost btn-small" type="button" tabindex="-1">Cancel</button>
         </div>
       </div>
 
@@ -415,7 +436,7 @@
           <div class="drawer-heading"><span class="eyebrow">SLAYER MASTER</span><span class="drawer-note">Sylvan Ranger Camp</span></div>
           <p id="slayer-desc" class="station-desc"></p>
           <div id="slayer-card" class="slayer-card"></div>
-          <button id="slayer-claim" class="btn btn-primary btn-block slayer-claim" type="button">Claim reward</button>
+          <button id="slayer-claim" class="btn btn-primary btn-block slayer-claim" type="button" tabindex="-1">Claim reward</button>
         </section>
       </div>
 
@@ -463,7 +484,7 @@
         <div id="joystick-knob" class="joystick-knob"></div>
       </div>
       <div class="touch-actions">
-        <button id="btn-block" class="touch-btn touch-block" type="button" aria-label="Block or Parry (hold to guard, tap to parry)" aria-pressed="false">
+        <button id="btn-block" class="touch-btn touch-block" type="button" tabindex="-1" aria-label="Block or Parry (hold to guard, tap to parry)" aria-pressed="false">
           <i class="block-ring" aria-hidden="true"></i>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6l-7-3Z" />
@@ -471,7 +492,7 @@
           </svg>
           <span>BLOCK</span>
         </button>
-        <button id="btn-ration" class="touch-btn touch-ration" type="button" aria-label="Eat best food">
+        <button id="btn-ration" class="touch-btn touch-ration" type="button" tabindex="-1" aria-label="Eat best food">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 14c0-4.4 3.1-8 7-8s7 3.6 7 8c0 2.6-1.4 4.5-3 5.5H8c-1.6-1-3-2.9-3-5.5Z" />
             <path d="M8 19.5h8M9.5 22h5M12 3v3" />
@@ -479,13 +500,13 @@
           <span>Food</span>
           <b id="touch-ration-count" class="touch-badge">0</b>
         </button>
-        <button id="btn-interact" class="touch-btn touch-interact" type="button" aria-label="Interact">
+        <button id="btn-interact" class="touch-btn touch-interact" type="button" tabindex="-1" aria-label="Interact">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10m0-5.5a1.5 1.5 0 0 1 3 0V10m0-4.5a1.5 1.5 0 0 1 3 0V11m0-3.5a1.5 1.5 0 0 1 3 0V14c0 4-2.7 6.5-6.7 6.5H13c-2.2 0-3.7-1-5-2.7L4.3 13a1.6 1.6 0 0 1 2.3-2.2L8 12.3" />
           </svg>
           <span>Interact</span>
         </button>
-        <button id="btn-attack" class="touch-btn touch-attack" type="button" aria-label="Attack">
+        <button id="btn-attack" class="touch-btn touch-attack" type="button" tabindex="-1" aria-label="Attack">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20.5 3.5 18 4l-7.4 7.4 2 2L20 6l.5-2.5Z" />
             <path d="m8.2 10.2-2 2M10.6 13.1l-3 3M6 21l6.5-6.5M4 18l2 2" />

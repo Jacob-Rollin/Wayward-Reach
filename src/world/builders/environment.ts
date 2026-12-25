@@ -46,7 +46,6 @@ import {
 import {
   getCobbleTexture,
   getFoamTexture,
-  getWaterBumpTexture,
   getWaterTexture,
 } from '../textures';
 
@@ -78,8 +77,9 @@ export function roadControlLength(this: WorldBuilderThis, road: RoadDef): number
  * culled 70 x 70 chunk on the 4 x 4 grid.
  */
 export function buildLandmass(this: WorldBuilderThis): void {
-  const CELL = 2;
-  const CELLS = CHUNK_SIZE / CELL;
+  // Low-poly ground: 8 x 8 segments per 70-unit square (32 x 32 across the world).
+  const CELLS = 8;
+  const CELL = CHUNK_SIZE / CELLS;
   const VERTS = CELLS + 1;
   const color = new THREE.Color();
   for (let row = 0; row < CHUNK_GRID; row++) {
@@ -188,6 +188,7 @@ function buildRiverRibbon(this: WorldBuilderThis, widthScale: number, y: number,
   mesh.name = name;
   mesh.receiveShadow = true;
   mesh.castShadow = false;
+  mesh.renderOrder = -3;
   this.globalProps.add(mesh);
 }
 
@@ -304,7 +305,7 @@ function buildBridgeWaterPatch(this: WorldBuilderThis, material: THREE.Material)
   mesh.name = 'BridgeWater';
   mesh.receiveShadow = true;
   mesh.castShadow = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = -3;
   this.globalProps.add(mesh);
 }
 
@@ -312,21 +313,12 @@ export function buildWater(this: WorldBuilderThis): void {
   // Water exists only as the winding river and small lakes / ponds. There is
   // no surrounding ocean: the landmass is continuous from edge to edge.
   const waterMap = getWaterTexture();
-  const waterBump = getWaterBumpTexture();
   this.waterMap = waterMap;
-  this.waterBumpMap = waterBump;
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x3b94ad,
+  // Opaque unlit Basic water: it draws before the terrain and writes depth,
+  // so the terrain underneath fails the depth test and never shades those pixels.
+  const waterMat = new THREE.MeshBasicMaterial({
+    color: 0x6fc0d4,
     map: waterMap,
-    bumpMap: waterBump,
-    bumpScale: 0.11,
-    emissive: 0x0e4254,
-    emissiveMap: waterMap,
-    emissiveIntensity: 0.28,
-    roughness: 0.18,
-    metalness: 0.16,
-    transparent: true,
-    opacity: 0.88,
     ...GROUND_OVERLAY_OFFSET,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
@@ -355,12 +347,12 @@ export function buildWater(this: WorldBuilderThis): void {
   // Lakes and ponds: instanced ellipse discs that follow the same collision shape.
   const pondGeo = new THREE.CircleGeometry(1, 24);
   pondGeo.rotateX(-Math.PI / 2);
-  const dummy = this.waveDummy;
   const yAxis = new THREE.Vector3(0, 1, 0);
   const pondWater = new THREE.InstancedMesh(pondGeo, waterMat, WATER_BODIES.length);
   pondWater.name = 'Ponds';
   pondWater.receiveShadow = true;
   pondWater.frustumCulled = false;
+  pondWater.renderOrder = -3;
   const pondQuat = new THREE.Quaternion();
   const pondPos = new THREE.Vector3();
   const pondScale = new THREE.Vector3();
@@ -421,92 +413,8 @@ export function buildWater(this: WorldBuilderThis): void {
     this.globalProps.add(pondFoam);
   }
 
-  // Water shimmer ripples: one global InstancedMesh with per-instance colour.
-  const rng = mulberry32(MAP_SEED ^ 0x9e3779b9);
-  const waveGeo = new THREE.CircleGeometry(1, 10);
-  waveGeo.rotateX(-Math.PI / 2);
-  const waveMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.2,
-    depthWrite: false,
-    toneMapped: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -5,
-  });
-  const specs: Array<{ x: number; z: number; y: number; sx: number; sz: number; rotY: number; phase: number; tint: number }> = [];
-  const addRipple = (x: number, z: number, placed: number, spread: number): void => {
-    if (Math.abs(x) > MAP_HALF - 6 || Math.abs(z) > MAP_HALF - 6) return;
-    specs.push({
-      x,
-      z,
-      y: WATER_Y + 0.006 + (placed % 3) * 0.002,
-      sx: 0.62 + spread * (0.32 + rng() * 0.36),
-      sz: 0.15 + spread * 0.085 * rng(),
-      rotY: rng() * TAU,
-      phase: rng() * TAU,
-      tint: placed % 2 === 0 ? 0xa8e2e6 : 0xd4f3f4,
-    });
-  };
-
-  let placed = 0;
-  const inside = RIVER_SAMPLES.filter((s) => Math.abs(s.x) < MAP_HALF - 10 && Math.abs(s.z) < MAP_HALF - 10);
-  for (let i = 0; i < 52 && inside.length > 0; i++) {
-    const sample = inside[Math.floor(rng() * inside.length)];
-    const across = (rng() - 0.5) * sample.halfWidth * 1.3;
-    const angle = Math.atan2(sample.z, sample.x) + Math.PI / 2;
-    addRipple(sample.x + Math.cos(angle) * across, sample.z + Math.sin(angle) * across, placed, sample.halfWidth * 0.48);
-    placed++;
-  }
-  for (const body of WATER_BODIES) {
-    const count = body.rx > 8 ? 12 : 3;
-    for (let i = 0; i < count; i++) {
-      const a = rng() * TAU;
-      const r = Math.sqrt(rng()) * 0.72;
-      const lx = Math.cos(a) * body.rx * r;
-      const lz = Math.sin(a) * body.rz * r;
-      const cos = Math.cos(body.rotation);
-      const sin = Math.sin(body.rotation);
-      addRipple(body.x + lx * cos + lz * sin, body.z - lx * sin + lz * cos, placed, Math.min(body.rx, body.rz) * 0.38);
-      placed++;
-    }
-  }
-
-  if (specs.length > 0) {
-    const batch = new THREE.InstancedMesh(waveGeo, waveMat, specs.length);
-    batch.name = 'WaterWaves';
-    batch.castShadow = false;
-    batch.receiveShadow = false;
-    batch.frustumCulled = false;
-    batch.renderOrder = 1;
-    const tint = new THREE.Color();
-    specs.forEach((spec, index) => {
-      dummy.position.set(spec.x, spec.y, spec.z);
-      dummy.rotation.set(0, spec.rotY, 0);
-      dummy.scale.set(spec.sx, 1, spec.sz);
-      dummy.updateMatrix();
-      batch.setMatrixAt(index, dummy.matrix);
-      batch.setColorAt(index, tint.setHex(spec.tint));
-      this.waveMeshes.push({
-        mesh: batch,
-        index,
-        chunkIndex: 0,
-        baseX: spec.x,
-        baseZ: spec.z,
-        y: spec.y,
-        sx: spec.sx,
-        sz: spec.sz,
-        rotY: spec.rotY,
-        phase: spec.phase,
-      });
-    });
-    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    batch.instanceMatrix.needsUpdate = true;
-    if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
-    this.globalProps.add(batch);
-  }
 }
+
 
 /** Short wooden footbridges where roads cross the river. */
 export function buildBridges(this: WorldBuilderThis): void {
@@ -688,8 +596,8 @@ export function zoneExitAngles(this: WorldBuilderThis, zone: ZoneDef): number[] 
  */
 export function buildCliffs(this: WorldBuilderThis): void {
   const rng = mulberry32(MAP_SEED ^ 0x51f15e);
+  // Low-poly boulders: 20-triangle icosahedra and 24-triangle hex prisms.
   const rockGeos = [
-    new THREE.DodecahedronGeometry(1, 0),
     new THREE.IcosahedronGeometry(1, 0),
     new THREE.CylinderGeometry(0.72, 1.05, 1.5, 6),
   ];
@@ -709,7 +617,7 @@ export function buildCliffs(this: WorldBuilderThis): void {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.root.add(mesh);
-    if (captone && biome !== 'wilderness' && biome !== 'summit' && rng() < 0.55) {
+    if (captone && biome !== 'wilderness' && biome !== 'summit' && rng() < 0.25) {
       const cap = new THREE.Mesh(new THREE.IcosahedronGeometry(0.8, 0), rng() < 0.5 ? mossMat : mossDarkMat);
       cap.position.copy(mesh.position);
       cap.position.y += sy * 0.78;
@@ -720,9 +628,9 @@ export function buildCliffs(this: WorldBuilderThis): void {
     }
   };
 
-  // Rocky rim that frames in the landmass edge.
+  // Rocky rim that frames in the landmass edge (spaced out to stay low-poly).
   const rim = MAP_HALF - 1.6;
-  for (let d = -MAP_HALF + 2; d <= MAP_HALF - 2; d += 5.6) {
+  for (let d = -MAP_HALF + 2; d <= MAP_HALF - 2; d += 10) {
     for (const side of [-1, 1]) {
       const spots: Array<[number, number]> = [
         [side * rim + (rng() - 0.5) * 1.4, d + (rng() - 0.5) * 2.2],
@@ -771,7 +679,7 @@ export function buildCliffs(this: WorldBuilderThis): void {
   };
   let placed = 0;
   let guard = 0;
-  while (placed < 54 && guard < 3000) {
+  while (placed < 36 && guard < 3000) {
     guard++;
     const x = (rng() - 0.5) * (MAP_HALF * 2 - 22);
     const z = (rng() - 0.5) * (MAP_HALF * 2 - 22);
@@ -879,8 +787,8 @@ export function buildCobblePlaza(this: WorldBuilderThis): void {
   // polygon-offset material keeps the plaza stable from every camera angle.
   const rng = mulberry32(MAP_SEED ^ 0x77aa33);
   const radius = PLAZA_RADIUS;
-  const segments = 56;
-  const rings = 8;
+  const segments = 24;
+  const rings = 4;
   const palette = [new THREE.Color(0x9a9588), new THREE.Color(0x8b8578), new THREE.Color(0xa8a193), new THREE.Color(0x938d80)];
   const rimPalette = [new THREE.Color(0x7f7a6e), new THREE.Color(0x868075)];
   const positions: number[] = [];
@@ -933,10 +841,10 @@ export function buildCobblePlaza(this: WorldBuilderThis): void {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.computeVertexNormals();
-  const plazaMat = new THREE.MeshLambertMaterial({
+  const plazaMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     map: getCobbleTexture(),
-    flatShading: true,
+    color: new THREE.Color(1.5, 1.4, 1.25),
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -6,
@@ -944,6 +852,8 @@ export function buildCobblePlaza(this: WorldBuilderThis): void {
   const plaza = new THREE.Mesh(geometry, plazaMat);
   plaza.receiveShadow = true;
   plaza.name = 'VillageCobblePlaza';
+  // Draw ground overlays first and let the terrain fail the depth test under them.
+  plaza.renderOrder = -2;
   this.globalProps.add(plaza);
 }
 
@@ -979,109 +889,26 @@ export function buildGrassAndFlowers(this: WorldBuilderThis): void {
     summit: [0.9, 0.8, 0.76],
     wilderness: [0.86, 0.76, 0.8],
   };
-  const flowerPalette = [0xffe58f, 0xfff8ef, 0xf6a9b4, 0xb4c9ff, 0xffd06a, 0xd9b3ff];
-
-  const grassBladePairs: Array<[number, number]> = [
-    [0x3f6b33, 0x86b65a],
-    [0x4c7b39, 0x9cc867],
-    [0x35602e, 0x78a653],
-    [0x5a8842, 0xa9cf73],
-    [0x6f9148, 0xc1d88a],
-    [0x47713a, 0x90bd62],
+  // ---- Lightweight grass blades baked into each chunk's static mesh --------
+  // Two triangles per blade (front + back winding) and no per-frame uploads.
+  const bladeBase = new THREE.Color(0x3f6b33);
+  const bladeTip = new THREE.Color(0x9cc867);
+  const grassBladeVerts: Array<[number, number, number]> = [
+    [-0.11, 0, 0],
+    [0.11, 0, 0],
+    [0.05, 0.58, 0.03],
   ];
-
-  // ---- One reusable meadow clump geometry (4 grass blades + 2 wildflowers) --
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const pushTri = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    c1: THREE.Color, c2: THREE.Color, c3: THREE.Color,
-  ): void => {
-    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-    colors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b, c3.r, c3.g, c3.b);
-  };
-  const addBlade = (bx: number, bz: number, h: number, lean: number, angle: number, width: number): void => {
-    const pair = grassBladePairs[Math.floor(rng() * grassBladePairs.length)];
-    const base = new THREE.Color(pair[0]);
-    const tip = new THREE.Color(pair[1]);
-    const dx = Math.cos(angle);
-    const dz = Math.sin(angle);
-    const px = -dz * width * 0.5;
-    const pz = dx * width * 0.5;
-    // Single tapered triangle blade (double-sided material keeps it visible).
-    pushTri(
-      bx - px, 0.02, bz - pz,
-      bx + px, 0.02, bz + pz,
-      bx + dx * lean, 0.02 + h, bz + dz * lean,
-      base, base, tip,
-    );
-  };
-  const addFlower = (bx: number, bz: number, stemH: number, petalHex: number): void => {
-    const stem = new THREE.Color(0x4c7a3a);
-    const stemTip = new THREE.Color(0x79a956);
-    const petal = new THREE.Color(petalHex);
-    const petalLight = petal.clone().lerp(new THREE.Color(0xffffff), 0.35);
-    const center = new THREE.Color(0xffe08a);
-    // Thin crossed stem blades.
-    pushTri(bx - 0.022, 0.02, bz, bx + 0.022, 0.02, bz, bx + 0.012, stemH, bz + 0.012, stem, stem, stemTip);
-    pushTri(bx, 0.02, bz - 0.022, bx, 0.02, bz + 0.022, bx - 0.01, stemH, bz - 0.01, stem, stem, stemTip);
-    // Two tiny crossed petal quads form a light, cheap flower head.
-    const r = 0.075;
-    const y = stemH;
-    pushTri(bx - r, y, bz, bx, y + 0.035, bz + r, bx + r, y, bz, petal, petalLight, petal);
-    pushTri(bx - r, y, bz, bx + r, y, bz, bx, y - 0.02, bz - r * 0.8, petal, petal, petalLight);
-    pushTri(bx, y, bz - r, bx + r * 0.7, y + 0.01, bz + r * 0.5, bx, y, bz + r, petalLight, petal, petal);
-    pushTri(bx, y, bz - r, bx, y, bz + r, bx - r * 0.7, y + 0.01, bz + r * 0.5, petal, petalLight, petal);
-    // Small warm flower centre.
-    pushTri(bx - 0.03, y + 0.015, bz - 0.03, bx + 0.03, y + 0.015, bz - 0.03, bx, y + 0.03, bz + 0.03, center, center, center);
-  };
-  for (let i = 0; i < 4; i++) {
-    const angle = (i / 4) * TAU + (rng() - 0.5) * 0.7;
-    const bx = Math.cos(angle * 1.7) * 0.1;
-    const bz = Math.sin(angle * 1.9) * 0.1;
-    addBlade(bx, bz, 0.3 + rng() * 0.22, 0.1 + rng() * 0.16, angle, 0.09 + rng() * 0.05);
-  }
-  addFlower(-0.13, 0.08, 0.24 + rng() * 0.1, flowerPalette[Math.floor(rng() * flowerPalette.length)]);
-  addFlower(0.15, -0.06, 0.22 + rng() * 0.12, flowerPalette[Math.floor(rng() * flowerPalette.length)]);
-  const meadowGeo = new THREE.BufferGeometry();
-  meadowGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  meadowGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  meadowGeo.computeVertexNormals();
-
-  const windUniform = this.clutterWindUniform;
-  const makeWindMaterial = (sway: number): THREE.MeshLambertMaterial => {
-    const material = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      side: THREE.DoubleSide,
-      flatShading: true,
-    });
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.uWindTime = windUniform;
-      shader.uniforms.uWindAmp = { value: sway };
-      shader.vertexShader =
-        'uniform float uWindTime;\nuniform float uWindAmp;\n' +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          #ifdef USE_INSTANCING
-            float windMask = smoothstep(0.05, 0.5, position.y);
-            float windPhase = instanceMatrix[3].x * 0.34 + instanceMatrix[3].z * 0.29;
-            transformed.x += sin(uWindTime * 1.75 + windPhase) * uWindAmp * windMask;
-            transformed.z += cos(uWindTime * 1.38 + windPhase * 1.3) * uWindAmp * 0.65 * windMask;
-          #endif`,
-        );
-    };
-    material.customProgramCacheKey = () => 'wayward-reach-clutter-wind-v1';
-    return material;
-  };
-  const meadowMat = makeWindMaterial(0.075);
+  const grassBladeColors = [bladeBase, bladeBase, bladeTip];
+  const grassBladeOrder = [0, 1, 2, 0, 2, 1];
+  const meadowMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
 
   const pebbleGeo = new THREE.OctahedronGeometry(1, 0);
   pebbleGeo.scale(1, 0.45, 0.82);
-  const pebbleMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  const pebbleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const pebblePalette = [0x9aa0a0, 0x7d8585, 0xb0b3a8, 0x8b8579, 0xc0b8a4, 0x6f7a7e];
 
   const distanceToRoad = (x: number, z: number): number => {
@@ -1126,105 +953,72 @@ export function buildGrassAndFlowers(this: WorldBuilderThis): void {
     return false;
   };
 
-  const makeChunkBatch = (
-    chunkIndex: number,
-    geo: THREE.BufferGeometry,
-    mat: THREE.Material,
-    items: Array<{ matrix: THREE.Matrix4; color: THREE.Color }>,
-    name: string,
+  const addChunkGrass = (
+    items: Array<{ matrix: THREE.Matrix4; color: THREE.Color; chunkIndex: number; x: number; z: number }>,
   ): void => {
     if (items.length === 0) return;
-    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
-    mesh.name = `${name}-${chunkIndex}`;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const v = new THREE.Vector3();
+    for (const item of items) {
+      for (const idx of grassBladeOrder) {
+        const p = grassBladeVerts[idx];
+        v.set(p[0], p[1], p[2]).applyMatrix4(item.matrix);
+        positions.push(v.x, v.y, v.z);
+        const c = grassBladeColors[idx];
+        colors.push(c.r * item.color.r, c.g * item.color.g, c.b * item.color.b);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, meadowMat);
+    mesh.name = 'ClutterMeadow';
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    mesh.frustumCulled = true;
+    mesh.frustumCulled = false;
+    this.chunkGroups[items[0].chunkIndex].add(mesh);
+  };
+
+  const addChunkPebbles = (
+    items: Array<{ matrix: THREE.Matrix4; color: THREE.Color; chunkIndex: number; x: number; z: number }>,
+  ): void => {
+    if (items.length === 0) return;
+    const mesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, items.length);
+    mesh.name = 'ClutterPebbles';
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     for (let i = 0; i < items.length; i++) {
       mesh.setMatrixAt(i, items[i].matrix);
       mesh.setColorAt(i, items[i].color);
     }
     mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    this.chunks[chunkIndex].group.add(mesh);
-  };
-
-  /** Splits a chunk's grass into 24-unit cells so World can cull every tuft beyond 38 units. */
-  const makeGrassCellBatches = (
-    chunkIndex: number,
-    chunkX0: number,
-    chunkZ0: number,
-    chunkX1: number,
-    chunkZ1: number,
-    items: Array<{ matrix: THREE.Matrix4; color: THREE.Color }>,
-  ): void => {
-    const CELL = 24;
-    const cells = new Map<string, { ci: number; cj: number; items: Array<{ matrix: THREE.Matrix4; color: THREE.Color }> }>();
-    for (const item of items) {
-      const x = item.matrix.elements[12];
-      const z = item.matrix.elements[14];
-      const ci = Math.floor((x - chunkX0) / CELL);
-      const cj = Math.floor((z - chunkZ0) / CELL);
-      const key = `${ci}_${cj}`;
-      let cell = cells.get(key);
-      if (!cell) {
-        cell = { ci, cj, items: [] };
-        cells.set(key, cell);
-      }
-      cell.items.push(item);
+    if (mesh.instanceColor) {
+      mesh.instanceColor.setUsage(THREE.StaticDrawUsage);
+      mesh.instanceColor.needsUpdate = true;
     }
-    for (const [key, cell] of cells) {
-      const count = cell.items.length;
-      const mesh = new THREE.InstancedMesh(meadowGeo, meadowMat, count);
-      mesh.name = `ClutterMeadow-${chunkIndex}-${key}`;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      // Cell meshes are compacted and hidden by distance in World.update();
-      // their bounding sphere is refreshed after each compaction.
-      mesh.frustumCulled = true;
-      const baseMatrices = new Float32Array(count * 16);
-      const baseColors = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) {
-        mesh.setMatrixAt(i, cell.items[i].matrix);
-        mesh.setColorAt(i, cell.items[i].color);
-        baseMatrices.set(cell.items[i].matrix.elements, i * 16);
-        baseColors[i * 3] = cell.items[i].color.r;
-        baseColors[i * 3 + 1] = cell.items[i].color.g;
-        baseColors[i * 3 + 2] = cell.items[i].color.b;
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      const minX = chunkX0 + cell.ci * CELL;
-      const minZ = chunkZ0 + cell.cj * CELL;
-      mesh.userData.clutterCull = {
-        chunkIndex,
-        minX,
-        maxX: Math.min(chunkX1, minX + CELL),
-        minZ,
-        maxZ: Math.min(chunkZ1, minZ + CELL),
-        total: count,
-        baseMatrices,
-        baseColors,
-      };
-      this.chunks[chunkIndex].group.add(mesh);
-      this.grassCullBatches.push(mesh);
-    }
+    this.chunkGroups[items[0].chunkIndex].add(mesh);
   };
 
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-  const grassGoal = 210;
-  const pebbleGoal = 46;
+  // Hard cap: at most 300 lightweight grass blades per active chunk.
+  const grassGoal = 140;
+  // Pebbles were a second per-chunk draw batch; the terrain map already paints them.
+  const pebbleGoal = 0;
   for (const chunk of this.chunks) {
     const meadowItems: Array<{ matrix: THREE.Matrix4; color: THREE.Color }> = [];
-    const pebbleItems: Array<{ matrix: THREE.Matrix4; color: THREE.Color }> = [];
+    const pebbleItems: Array<{ matrix: THREE.Matrix4; color: THREE.Color; chunkIndex: number; x: number; z: number }> = [];
     const xMin = chunk.x0 + 0.6;
     const xMax = chunk.x1 - 0.6;
     const zMin = chunk.z0 + 0.6;
     const zMax = chunk.z1 - 0.6;
     let made = 0;
     let guard = 0;
-    while (made < grassGoal && guard < grassGoal * 26) {
+    while (made < grassGoal && guard < grassGoal * 12) {
       guard++;
       const x = xMin + rng() * (xMax - xMin);
       const z = zMin + rng() * (zMax - zMin);
@@ -1276,12 +1070,18 @@ export function buildGrassAndFlowers(this: WorldBuilderThis): void {
       dummy.updateMatrix();
       color.setHex(pebblePalette[Math.floor(rng() * pebblePalette.length)]);
       color.offsetHSL(0, 0, (rng() - 0.5) * 0.08);
-      pebbleItems.push({ matrix: dummy.matrix.clone(), color: color.clone() });
+      pebbleItems.push({ matrix: dummy.matrix.clone(), color: color.clone(), chunkIndex: chunk.index, x, z });
       made++;
     }
 
-    makeGrassCellBatches(chunk.index, chunk.x0, chunk.z0, chunk.x1, chunk.z1, meadowItems);
-    makeChunkBatch(chunk.index, pebbleGeo, pebbleMat, pebbleItems, 'ClutterPebbles');
+    addChunkGrass(meadowItems.map((item) => ({
+      matrix: item.matrix,
+      color: item.color,
+      chunkIndex: chunk.index,
+      x: item.matrix.elements[12],
+      z: item.matrix.elements[14],
+    })));
+    addChunkPebbles(pebbleItems);
   }
 }
 

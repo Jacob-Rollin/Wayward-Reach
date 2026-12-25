@@ -7,6 +7,7 @@ import { Network, sanitizeName } from './game/Network';
 import { SaveManager, type AuthResult, type SaveData, type SaveStatus } from './game/SaveManager';
 import { BOSS_DEFS, type StationKind } from './game/config';
 import { sanitizeAppearance } from './game/progression';
+import { saveGraphicsQuality } from './game/graphicsQuality';
 import {
   accountBar,
   accountSignOutBtn,
@@ -38,6 +39,8 @@ import {
   drawerTabButtons,
   downedBanner,
   enterWorldText,
+  graphicsToggleBtn,
+  graphicsToggleState,
   guestPlayBtn,
   heroCardBtn,
   homeTeleportBtn,
@@ -122,7 +125,7 @@ import {
 } from './ui/drawers';
 import {
   initCreatorInteractions,
-  pollCreatorGamepad,
+  startCreatorGamepadPoll,
   renderCreator,
   syncPreviewAnchor,
 } from './ui/characterCreator';
@@ -133,6 +136,7 @@ import {
   initTouchControls,
   resetJoystickState,
 } from './ui/touchControls';
+import { initPerfHud, updatePerfHud } from './ui/perfHud';
 
 // ---------------------------------------------------------------------------
 // Input and touch controls
@@ -140,6 +144,12 @@ import {
 
 const input = new InputManager(canvas);
 initTouchControls(input);
+// Gameplay UI buttons never keep keyboard focus: WASD / Space / E / F stay with the game.
+document.addEventListener('focusin', (event) => {
+  if (body.dataset.screen !== 'game') return;
+  const target = event.target;
+  if (target instanceof HTMLButtonElement) target.blur();
+});
 const sfx = new Sfx();
 sfx.installUnlock();
 
@@ -205,12 +215,14 @@ const gameEvents: GameEvents = {
     );
   },
   onSaveCheckpoint: (reason) => appState.saveManager?.checkpoint(reason),
+  onPerf: (fps, frameMs, calls, triangles, visible) => updatePerfHud(fps, frameMs, calls, triangles, visible),
   onPartyChanged: (snapshot) => appState.network?.publishParty(snapshot),
   onPartyAction: (action) => appState.network?.sendPartyAction(action),
 };
 
 const game = new Game(canvas, input, gameEvents);
 appState.game = game;
+initPerfHud();
 const saveManager = new SaveManager();
 appState.saveManager = saveManager;
 saveManager.setProvider(() => (game.isPlaying ? game.getSaveData() : null));
@@ -396,10 +408,17 @@ function enterGuestMode(): void {
   appState.signedIn = false;
   pendingSave = null;
   saveManager.clearSession();
+  // Stop any live WebRTC room/timers before starting an offline guest session.
+  const activeNetwork = appState.network;
+  appState.network = null;
+  try {
+    activeNetwork?.leave();
+  } catch {
+    // Room is already closed.
+  }
   syncSaveUi();
   setLandingStage('creator');
   renderCreator();
-  showToast('Guest Mode · offline. Progress is not saved to the cloud.', 2600);
 }
 
 // ---------------------------------------------------------------------------
@@ -1000,6 +1019,19 @@ function syncSoundUi(): void {
   soundToggleState.textContent = sfx.enabled ? 'On' : 'Off';
 }
 
+function syncGraphicsUi(): void {
+  const high = game.graphicsQuality === 'high';
+  graphicsToggleBtn.setAttribute('aria-pressed', String(high));
+  graphicsToggleState.textContent = high ? 'High' : 'Low';
+}
+
+graphicsToggleBtn.addEventListener('click', () => {
+  const next = game.graphicsQuality === 'high' ? 'low' : 'high';
+  game.setGraphicsQuality(next);
+  saveGraphicsQuality(next);
+  syncGraphicsUi();
+});
+
 soundToggleBtn.addEventListener('click', () => {
   sfx.setEnabled(!sfx.enabled);
   syncSoundUi();
@@ -1092,12 +1124,13 @@ function initialise(): void {
   callsignInput.value = appState.profile.name;
   renderCreator();
   game.setPreviewAppearance(appState.profile.appearance);
-  requestAnimationFrame(pollCreatorGamepad);
+  startCreatorGamepadPoll();
   setHudHero(appState.profile);
   appState.lastStats = { wood: 0, ore: 0, combatXp: 0 };
 
   applyTouchControls();
   syncSoundUi();
+  syncGraphicsUi();
   syncSaveUi();
   setAuthMode('login');
   updateControlHint();

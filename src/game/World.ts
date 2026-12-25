@@ -76,7 +76,6 @@ import {
 } from '../world/chunks/mapSquareData';
 import { StaticGeometryBuilder } from '../engine/StaticGeometryBuilder';
 import { InstancedBatchManager } from '../engine/InstancedBatchManager';
-import { FixedStepClock } from './simulation/FixedStepClock';
 import { LivestockHerd, type LivestockAnimal } from './Livestock';
 
 import { createWorldMaterials } from '../world/materials';
@@ -88,6 +87,7 @@ import {
   getGrassTexture,
   getRoadTexture,
 } from '../world/textures';
+import { loadGraphicsQuality, type GraphicsQuality } from './graphicsQuality';
 import { getBlobShadowGeometry, getBlobShadowMaterial } from '../engine/ContactShadow';
 import {
   roadControlLength,
@@ -164,8 +164,29 @@ function sampleCurve(points: Array<[number, number]>, divisions: number): Array<
   return curve.getSpacedPoints(divisions).map((p) => ({ x: p.x, z: p.z }));
 }
 
-const ENEMY_SLEEP_DISTANCE = 50;
+const ENTITY_SLEEP_DISTANCE = 40;
+const ENTITY_SLEEP_SQ = ENTITY_SLEEP_DISTANCE * ENTITY_SLEEP_DISTANCE;
+const INSTANCE_CULL_RADIUS = 40;
+const INSTANCE_CULL_SQ = INSTANCE_CULL_RADIUS * INSTANCE_CULL_RADIUS;
+const SIM_INTERVAL_MS = 150;
+const SIM_STEP = SIM_INTERVAL_MS / 1000;
 const COLLIDER_CELL = 10;
+const COLLIDER_REACH = 8;
+const NODE_CELL = 10;
+const NODE_QUERY_PAD = 4;
+
+interface InstanceEntry {
+  mesh: THREE.InstancedMesh;
+  index: number;
+}
+
+interface ResourceSlot {
+  mesh: THREE.Mesh;
+  start: number;
+  count: number;
+  mainPos: Float32Array;
+  depletedMesh: THREE.Mesh | null;
+}
 
 export interface ResourceNode {
   id: string;
@@ -323,24 +344,11 @@ export class World {
   private readonly roadSamples: Array<Array<{ x: number; z: number }>> = [];
   private readonly flames: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
   private readonly embers: Array<{ mesh: THREE.Mesh; seed: number; speed: number; radius: number }> = [];
-  private readonly waveMeshes: Array<{
-    mesh: THREE.InstancedMesh;
-    index: number;
-    chunkIndex: number;
-    baseX: number;
-    baseZ: number;
-    y: number;
-    sx: number;
-    sz: number;
-    rotY: number;
-    phase: number;
-  }> = [];
-  private readonly waveDummy = new THREE.Object3D();
   private readonly interactionAnchor = new THREE.Vector3();
   private lowPower = false;
   private readonly flagPivots: Array<{ pivot: THREE.Group; base: number; phase: number }> = [];
   private readonly totemEyes: THREE.Mesh[] = [];
-  private readonly lavaMats: THREE.MeshStandardMaterial[] = [];
+  private readonly lavaMats: THREE.MeshLambertMaterial[] = [];
   private readonly wildernessSigns: THREE.Mesh[] = [];
   readonly wildernessGates: Array<{ x: number; z: number; text: string }> = [];
   private guildGateLeft: THREE.Object3D | null = null;
@@ -351,31 +359,40 @@ export class World {
   private shortcutGateBanner: THREE.Object3D | null = null;
   private shortcutGateCollider: CircleCollider | null = null;
   private shortcutGateOpen = false;
-  private gateGlowMats: THREE.MeshStandardMaterial[] = [];
+  private gateGlowMats: THREE.MeshLambertMaterial[] = [];
   private fireLight!: THREE.PointLight;
   private fireLightBase = 62;
   private flameGroup = new THREE.Group();
   private fireflyPoints!: THREE.Points;
   private fireflyBase!: Float32Array;
-  private terrainMat!: THREE.MeshLambertMaterial;
-  private overlayMat!: THREE.MeshLambertMaterial;
-  private floorOverlayMat!: THREE.MeshLambertMaterial;
+  private terrainMat!: THREE.MeshBasicMaterial;
+  private overlayMat!: THREE.MeshBasicMaterial;
+  private floorOverlayMat!: THREE.MeshBasicMaterial;
+  private graphicsQuality: GraphicsQuality = 'high';
+  private graphicsPrepared = false;
+  private readonly lowStaticMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private atlasMaterial: THREE.Material | null = null;
+  private readonly staticMergedMeshes: THREE.Mesh[] = [];
+  private readonly staticPropMeshes: THREE.Mesh[] = [];
+  private readonly mapMaterials: Array<{
+    material: THREE.Material & { map: THREE.Texture | null; color?: THREE.Color };
+    map: THREE.Texture;
+    highColor: THREE.Color | null;
+    lowColor: THREE.Color | null;
+  }> = [];
+  private readonly grassSlots: Array<{ mesh: THREE.Mesh; start: number; count: number; mainPos: Float32Array }> = [];
+  private readonly foamMeshes: THREE.Mesh[] = [];
   private waterMap: THREE.Texture | null = null;
-  private waterBumpMap: THREE.Texture | null = null;
   private waterFoamMat: THREE.Material | null = null;
   private waterFoamMap: THREE.Texture | null = null;
-  private roadMat!: THREE.MeshLambertMaterial;
-  /** Shared time uniform for the instanced grass/wildflower wind sway. */
-  readonly clutterWindUniform = { value: 0 };
-  /** Distance-culled grass cell batches registered by buildGrassAndFlowers(). */
-  readonly grassCullBatches: THREE.InstancedMesh[] = [];
-  private readonly grassCullMatrix = new THREE.Matrix4();
-  private readonly grassCullColor = new THREE.Color();
-  private lastGrassCullX = Number.NaN;
-  private lastGrassCullZ = Number.NaN;
+  private roadMat!: THREE.MeshBasicMaterial;
   /** Instanced spark emitters (campfire, blacksmith forge) animated in update(). */
+  sparkMesh: THREE.InstancedMesh | null = null;
+  sparkOffset = 0;
   readonly sparkSources: Array<{
     mesh: THREE.InstancedMesh;
+    offset: number;
+    active: boolean;
     originX: number;
     originY: number;
     originZ: number;
@@ -398,8 +415,8 @@ export class World {
   private readonly nodeBindings = new Map<
     ResourceNode,
     {
-      main: Array<{ mesh: THREE.InstancedMesh; index: number }>;
-      depleted: Array<{ mesh: THREE.InstancedMesh; index: number }>;
+      main: InstanceEntry[];
+      depleted: InstanceEntry[];
       rotY: number;
       scale: number;
     }
@@ -413,52 +430,51 @@ export class World {
   private readonly treeProtoAnchor = new Map<string, number>();
   private stumpProto: THREE.BufferGeometry | null = null;
   private rockRubbleProto: THREE.BufferGeometry | null = null;
-  private instancedPropMat!: THREE.MeshStandardMaterial;
-  private staticPropMat!: THREE.MeshStandardMaterial;
-  private readonly simClock = new FixedStepClock(0.1, 3);
+  private instancedPropMat!: THREE.MeshLambertMaterial | THREE.MeshBasicMaterial;
+  private staticPropMat!: THREE.MeshLambertMaterial;
+  private simTickCount = 0;
+  private simTimer = 0;
+  private lastOptions: WorldUpdateOptions | null = null;
+  private lastTime = 0;
+  private readonly nodeGrid = new Map<number, ResourceNode[]>();
+  private nearbyNodes: ResourceNode[] = [];
 
-  /** Number of fixed 100ms simulation steps run since reset (QA helper). */
+  /** Number of 150ms simulation steps run since reset (QA helper). */
   get simTicks(): number {
-    return this.simClock.ticks;
+    return this.simTickCount;
   }
   private readonly fenceBuckets: Array<{ posts: THREE.Matrix4[]; caps: THREE.Matrix4[]; rails: THREE.Matrix4[] }> = [];
   private readonly colliderGrid = new Map<number, CircleCollider[]>();
   private colliderMaxRadius = 0;
   private colliderQuery = 0;
   private readonly instDummy = new THREE.Object3D();
-  private readonly instMatrix = new THREE.Matrix4();
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
-  private readonly depletedBatchInfos: Array<{ mesh: THREE.InstancedMesh; nodes: ResourceNode[] }> = [];
-  private readonly instQuat = new THREE.Quaternion();
-  private readonly instQuatZ = new THREE.Quaternion();
-  private readonly instVec = new THREE.Vector3();
-  private readonly instScale = new THREE.Vector3();
-  private readonly xAxis = new THREE.Vector3(1, 0, 0);
+  private readonly resourceMergeMeshes = new Map<THREE.Mesh, ResourceNode>();
+  private readonly resourceSlots = new Map<ResourceNode, ResourceSlot>();
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
-  private readonly zAxis = new THREE.Vector3(0, 0, 1);
 
   private shared!: {
-    trunkMat: THREE.MeshStandardMaterial;
-    barkDark: THREE.MeshStandardMaterial;
-    pineMats: THREE.MeshStandardMaterial[];
-    oakMats: THREE.MeshStandardMaterial[];
-    willowMats: THREE.MeshStandardMaterial[];
-    yewMats: THREE.MeshStandardMaterial[];
-    magicMats: THREE.MeshStandardMaterial[];
-    magicBark: THREE.MeshStandardMaterial;
-    stumpTopMat: THREE.MeshStandardMaterial;
-    rockMats: THREE.MeshStandardMaterial[];
-    crystalMats: Record<OreKind, THREE.MeshStandardMaterial>;
-    logMat: THREE.MeshStandardMaterial;
-    plankMats: THREE.MeshStandardMaterial[];
-    stoneMats: THREE.MeshStandardMaterial[];
-    roofSlate: THREE.MeshStandardMaterial;
-    roofThatch: THREE.MeshStandardMaterial;
-    roofShingle: THREE.MeshStandardMaterial;
-    plaster: THREE.MeshStandardMaterial;
-    glowWarm: THREE.MeshStandardMaterial;
-    glowOrange: THREE.MeshStandardMaterial;
-    cobbleMats: THREE.MeshStandardMaterial[];
+    trunkMat: THREE.MeshLambertMaterial;
+    barkDark: THREE.MeshLambertMaterial;
+    pineMats: THREE.MeshLambertMaterial[];
+    oakMats: THREE.MeshLambertMaterial[];
+    willowMats: THREE.MeshLambertMaterial[];
+    yewMats: THREE.MeshLambertMaterial[];
+    magicMats: THREE.MeshLambertMaterial[];
+    magicBark: THREE.MeshLambertMaterial;
+    stumpTopMat: THREE.MeshLambertMaterial;
+    rockMats: THREE.MeshLambertMaterial[];
+    crystalMats: Record<OreKind, THREE.MeshLambertMaterial>;
+    logMat: THREE.MeshLambertMaterial;
+    plankMats: THREE.MeshLambertMaterial[];
+    stoneMats: THREE.MeshLambertMaterial[];
+    roofSlate: THREE.MeshLambertMaterial;
+    roofThatch: THREE.MeshLambertMaterial;
+    roofShingle: THREE.MeshLambertMaterial;
+    plaster: THREE.MeshLambertMaterial;
+    glowWarm: THREE.MeshLambertMaterial;
+    glowOrange: THREE.MeshLambertMaterial;
+    cobbleMats: THREE.MeshLambertMaterial[];
   };
 
   constructor(scene: THREE.Scene) {
@@ -470,38 +486,37 @@ export class World {
     // Ground gets its own textured materials so flat overlays can carry
     // polygonOffset without touching the shared prop shader. All maps are
     // procedural 256x256 CanvasTextures generated once at startup.
-    // Large ground planes use lightweight Lambert shading with the procedural
-    // canvas maps kept intact; no per-pixel bumpMap work on the ground.
+    // Large ground planes use unlit Basic materials with the procedural
+    // canvas maps and baked vertex tints. No per-pixel lighting on the ground.
     const grassMap = getGrassTexture();
-    this.terrainMat = new THREE.MeshLambertMaterial({
+    this.terrainMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       map: grassMap,
-      flatShading: true,
+      color: 0xf2f7e8,
     });
-    this.overlayMat = new THREE.MeshLambertMaterial({
+    this.overlayMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       map: grassMap,
-      flatShading: true,
+      color: 0xf2f7e8,
       ...GROUND_OVERLAY_OFFSET,
     });
-    this.roadMat = new THREE.MeshLambertMaterial({
+    this.roadMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       map: getRoadTexture(),
-      flatShading: true,
+      color: 0xf2eee2,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -4,
     });
-    this.floorOverlayMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
+    this.floorOverlayMat = new THREE.MeshBasicMaterial({
+      color: 0xe8e4d8,
       map: getCobbleTexture(),
-      flatShading: true,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -8,
     });
     // Shared vertex-colour material for static props and instanced batches.
-    this.staticPropMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.99, metalness: 0, flatShading: true });
+    this.staticPropMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.instancedPropMat = this.staticPropMat;
     this.terrainRoot.name = 'GlobalTerrain';
     this.globalProps.name = 'GlobalProps';
@@ -523,7 +538,8 @@ export class World {
     this.buildBridges();
     this.buildCliffs();
     this.buildRoads();
-    this.mergeOverlayMeshes();
+    this.mergeMaterialMeshes(this.overlayMat, 'GroundOverlays', true, -2);
+    this.mergeMaterialMeshes(this.roadMat, 'RoadPaths', true, -2);
     this.buildGrassAndFlowers();
     this.buildPasture();
     this.buildVillage();
@@ -558,11 +574,28 @@ export class World {
       this.root.add(boss.root);
     }
     this.fireflyPoints = this.buildFireflies();
+    this.mergeTerrainChunks();
     this.mergeStaticMeshes();
+    // All foam rings share one material, so bake them into one transparent draw.
+    if (this.waterFoamMat) this.mergeMaterialMeshes(this.waterFoamMat, 'WaterFoam', false, 2);
+    // Three.js draws transparent double-sided meshes twice by default. A
+    // single pass keeps foam, flames and rings at half the draw calls.
+    this.root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.Points)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true;
+      }
+    });
     this.buildWaterColliders();
     this.buildColliderGrid();
+    this.buildNodeGrid();
+    this.freezeStaticMatrices();
+    this.prepareGraphicsToggle();
+    this.setGraphicsQuality(loadGraphicsQuality());
     this.updateChunks(SPAWN_POINTS[0].x, SPAWN_POINTS[0].z);
-    this.updateGrassCulling(SPAWN_POINTS[0].x, SPAWN_POINTS[0].z);
+    this.updateNearbyNodes(SPAWN_POINTS[0].x, SPAWN_POINTS[0].z);
+    this.simTimer = window.setInterval(() => this.runIntervalTick(), SIM_INTERVAL_MS);
   }
 
   // ---------------------------------------------------------------------------
@@ -576,61 +609,6 @@ export class World {
   /** Slides the 3x3 map-square window around the player (see ChunkStreamer). */
   updateChunks(x: number, z: number): void {
     this.chunkStreamer.update(x, z);
-  }
-
-  /** Hides grass cells outside 38 units and compacts visible tufts inside each cell. */
-  private updateGrassCulling(px: number, pz: number): void {
-    if (this.grassCullBatches.length === 0) return;
-    const moved = !Number.isFinite(this.lastGrassCullX) || (px - this.lastGrassCullX) ** 2 + (pz - this.lastGrassCullZ) ** 2 > 1.0;
-    if (!moved) return;
-    this.lastGrassCullX = px;
-    this.lastGrassCullZ = pz;
-    const cullSq = 38 * 38;
-    for (const mesh of this.grassCullBatches) {
-      const info = mesh.userData.clutterCull as {
-        chunkIndex: number;
-        minX: number;
-        maxX: number;
-        minZ: number;
-        maxZ: number;
-        total: number;
-        baseMatrices: Float32Array;
-        baseColors: Float32Array;
-      };
-      if (!this.chunks[info.chunkIndex].active) {
-        mesh.visible = false;
-        continue;
-      }
-      const nx = Math.max(info.minX, Math.min(px, info.maxX));
-      const nz = Math.max(info.minZ, Math.min(pz, info.maxZ));
-      if ((nx - px) ** 2 + (nz - pz) ** 2 > cullSq) {
-        mesh.visible = false;
-        continue;
-      }
-      let visible = 0;
-      for (let i = 0; i < info.total; i++) {
-        const offset = i * 16;
-        const dx = info.baseMatrices[offset + 12] - px;
-        const dz = info.baseMatrices[offset + 14] - pz;
-        if (dx * dx + dz * dz > cullSq) continue;
-        this.grassCullMatrix.fromArray(info.baseMatrices, offset);
-        mesh.setMatrixAt(visible, this.grassCullMatrix);
-        this.grassCullColor.setRGB(
-          info.baseColors[i * 3],
-          info.baseColors[i * 3 + 1],
-          info.baseColors[i * 3 + 2],
-        );
-        mesh.setColorAt(visible, this.grassCullColor);
-        visible++;
-      }
-      mesh.count = visible;
-      mesh.visible = visible > 0;
-      if (visible > 0) {
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        mesh.computeBoundingSphere();
-      }
-    }
   }
 
   /** Shows or hides the whole world (used by the isolated creator turntable). */
@@ -673,7 +651,7 @@ export class World {
     const meshes: THREE.Mesh[] = [];
     root.traverse((object) => {
       if (object !== root && object instanceof THREE.Mesh && !(object instanceof THREE.InstancedMesh) && !Array.isArray(object.material)) {
-        const mat = object.material as THREE.MeshStandardMaterial;
+        const mat = object.material as THREE.MeshLambertMaterial;
         if (!mat.transparent && (mat.opacity ?? 1) >= 0.985) meshes.push(object);
       }
     });
@@ -682,7 +660,7 @@ export class World {
     const sourceColor = new THREE.Color();
     const geometries: THREE.BufferGeometry[] = [];
     for (const mesh of meshes) {
-      const mat = mesh.material as THREE.MeshStandardMaterial;
+      const mat = mesh.material as THREE.MeshLambertMaterial;
       const base = mat.color ?? bake.setRGB(1, 1, 1);
       const emissive = mat.emissive;
       const glow = emissive ? (mat.emissiveIntensity ?? 1) * 0.45 : 0;
@@ -787,6 +765,37 @@ export class World {
    * Bakes static props inside each chunk (and global terrain) into one mesh per
    * material. Instanced props, resources, enemies and animated props stay separate.
    */
+  /** Bakes the 16 static ground chunks into one terrain mesh (one draw call). */
+  private mergeTerrainChunks(): void {
+    this.root.updateMatrixWorld(true);
+    const pieces: THREE.Mesh[] = [];
+    this.root.traverse((object) => {
+      if (object instanceof THREE.Mesh && !(object instanceof THREE.InstancedMesh) && object.name.startsWith('Land-')) pieces.push(object);
+    });
+    if (pieces.length < 2) return;
+    const geometries: THREE.BufferGeometry[] = [];
+    for (const mesh of pieces) {
+      const geometry = mesh.geometry.clone();
+      for (const key of Object.keys(geometry.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'color' && key !== 'uv') geometry.deleteAttribute(key);
+      }
+      geometry.applyMatrix4(mesh.matrixWorld);
+      geometries.push(geometry);
+    }
+    const mergedGeometry = mergeGeometries(geometries, false);
+    for (const geometry of geometries) geometry.dispose();
+    for (const mesh of pieces) mesh.removeFromParent();
+    if (!mergedGeometry) return;
+    const terrain = new THREE.Mesh(mergedGeometry, this.terrainMat);
+    terrain.name = 'WorldTerrain';
+    terrain.receiveShadow = true;
+    terrain.frustumCulled = false;
+    // Drawn last among ground layers: fragments under opaque water, plaza and
+    // road overlays fail the depth test, so each mobile pixel shades once.
+    terrain.renderOrder = 1;
+    this.terrainRoot.add(terrain);
+  }
+
   private mergeStaticMeshes(): void {
     const exclude = new Set<THREE.Object3D>();
     for (const node of this.allNodes) {
@@ -821,7 +830,41 @@ export class World {
       exclude,
       staticMaterial: this.staticPropMat,
       staticParent: this.globalProps,
+      onOpaqueMerged: (_chunk, merged, offsets) => this.handleOpaqueMerged(merged, offsets),
     }).build();
+  }
+
+  /**
+   * Stops Three.js from rebuilding world matrices every frame for static
+   * chunks, merged props, instanced trees/rocks/fences and terrain. Only
+   * animated entities keep matrixAutoUpdate enabled.
+   */
+  private freezeStaticMatrices(): void {
+    const dynamic = new Set<THREE.Object3D>();
+    for (const enemy of this.enemies) dynamic.add(enemy.root);
+    for (const boss of this.bosses) dynamic.add(boss.root);
+    for (const spot of this.fishingSpots) dynamic.add(spot.root);
+    for (const flame of this.flames) dynamic.add(flame.mesh);
+    for (const ember of this.embers) dynamic.add(ember.mesh);
+    for (const flag of this.flagPivots) dynamic.add(flag.pivot);
+    for (const sign of this.wildernessSigns) dynamic.add(sign);
+    if (this.guildGateLeft) dynamic.add(this.guildGateLeft);
+    if (this.guildGateRight) dynamic.add(this.guildGateRight);
+    if (this.shortcutGatePortal) dynamic.add(this.shortcutGatePortal);
+    if (this.shortcutGateBanner) dynamic.add(this.shortcutGateBanner);
+    this.root.updateMatrixWorld(true);
+    const freeze = (object: THREE.Object3D): void => {
+      let current: THREE.Object3D | null = object;
+      while (current && current !== this.root) {
+        if (dynamic.has(current)) return;
+        current = current.parent;
+      }
+      object.matrixAutoUpdate = false;
+    };
+    this.terrainRoot.matrixAutoUpdate = false;
+    this.globalProps.matrixAutoUpdate = false;
+    for (const group of this.chunkGroups) group.matrixAutoUpdate = false;
+    this.root.traverse(freeze);
   }
 
   /** Moves every top-level prop into its 70x70 map square. */
@@ -961,24 +1004,24 @@ export class World {
 
   private buildCliffs(): void { buildCliffs.call(this as unknown as WorldBuilderThis); }
 
-  private buildStrip(samples: Array<{ x: number; z: number }>, width: number, y: number, paletteHex: number[], name: string, seedSalt: number, jitter = 0.16): void { buildStrip.call(this as unknown as WorldBuilderThis, samples, width, y, paletteHex, name, seedSalt, jitter); }
+  private buildStrip(samples: Array<{ x: number; z: number }>, width: number, y: number, paletteHex: number[], name: string, seedSalt: number, jitter = 0.16, material?: THREE.Material): void { buildStrip.call(this as unknown as WorldBuilderThis, samples, width, y, paletteHex, name, seedSalt, jitter, material); }
 
   private buildRoads(): void { buildRoads.call(this as unknown as WorldBuilderThis); }
 
-  /** Merges every polygon-offset ground overlay into one draw call. */
-  private mergeOverlayMeshes(): void {
-    const overlays: THREE.Mesh[] = [];
+  /** Merges every ground overlay, road strip or foam mesh that shares one material. */
+  private mergeMaterialMeshes(material: THREE.Material, name: string, keepColor = true, renderOrder = 0): void {
+    const pieces: THREE.Mesh[] = [];
     for (const child of this.globalProps.children) {
-      if (child instanceof THREE.Mesh && child.material === this.overlayMat) overlays.push(child);
+      if (child instanceof THREE.Mesh && !(child instanceof THREE.InstancedMesh) && child.material === material) pieces.push(child);
     }
-    if (overlays.length < 2) return;
+    if (pieces.length < 2) return;
     const geometries: THREE.BufferGeometry[] = [];
-    for (const mesh of overlays) {
+    for (const mesh of pieces) {
       mesh.updateMatrix();
       const source = mesh.geometry;
       const geometry = source.index ? source.toNonIndexed() : source.clone();
-      for (const name of Object.keys(geometry.attributes)) {
-        if (name !== 'position' && name !== 'normal' && name !== 'color' && name !== 'uv') geometry.deleteAttribute(name);
+      for (const key of Object.keys(geometry.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'uv' && !(keepColor && key === 'color')) geometry.deleteAttribute(key);
       }
       if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
       geometry.applyMatrix4(mesh.matrix);
@@ -986,15 +1029,16 @@ export class World {
     }
     const mergedGeometry = mergeGeometries(geometries, false);
     for (const geometry of geometries) geometry.dispose();
-    for (const mesh of overlays) {
+    for (const mesh of pieces) {
       mesh.removeFromParent();
       mesh.geometry.dispose();
     }
     if (!mergedGeometry) return;
-    const merged = new THREE.Mesh(mergedGeometry, this.overlayMat);
-    merged.name = 'GroundOverlays';
+    const merged = new THREE.Mesh(mergedGeometry, material);
+    merged.name = name;
     merged.receiveShadow = true;
     merged.castShadow = false;
+    merged.renderOrder = renderOrder;
     this.globalProps.add(merged);
   }
 
@@ -1043,7 +1087,7 @@ export class World {
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     mesh.frustumCulled = false;
-    mesh.renderOrder = 1;
+    mesh.renderOrder = -3;
     const color = new THREE.Color();
     items.forEach((item, index) => {
       dummy.position.set(item.x, FLOOR_Y, item.z);
@@ -1172,7 +1216,7 @@ export class World {
     const rotY = Math.atan2(dx, dz);
     const bucket = this.fenceBuckets[this.chunkIndexAt(cx, cz)];
     const dummy = this.instDummy;
-    const posts = Math.max(2, Math.round(length / 2.0) + 1);
+    const posts = Math.max(2, Math.round(length / 3.5) + 1);
     for (let i = 0; i < posts; i++) {
       const localZ = -length / 2 + (i / (posts - 1)) * length;
       const wx = cx + Math.sin(rotY) * localZ;
@@ -1196,7 +1240,7 @@ export class World {
   }
 
   private finalizeFences(): void {
-    const rawPost = new THREE.CylinderGeometry(0.09, 0.11, 1.05, 5);
+    const rawPost = new THREE.CylinderGeometry(0.09, 0.11, 1.05, 3, 1, true);
     const rawCap = new THREE.ConeGeometry(0.11, 0.2, 4);
     rawCap.translate(0, 0.58, 0);
     const tint = (geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
@@ -1240,13 +1284,9 @@ export class World {
     };
     void caps;
     // Wood-textured fence posts (vertex tints preserve the log/cap colours).
-    const fencePostMat = new THREE.MeshStandardMaterial({
+    const fencePostMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: this.shared.logMat.map,
-      bumpMap: this.shared.logMat.bumpMap,
-      bumpScale: 0.05,
-      roughness: 0.9,
-      metalness: 0,
       flatShading: true,
     });
     make(postGeo, fencePostMat, posts, 'FencePosts');
@@ -1355,9 +1395,8 @@ export class World {
   /** Stone ruins in the open land between the villages. */
   private buildRuins(): void {
     const stoneMap = this.shared.stoneMats[0].map;
-    const stoneBump = this.shared.stoneMats[0].bumpMap;
-    const stone = gameMaterial(0x9c9689, { roughness: 0.93, map: stoneMap, bumpMap: stoneBump, bumpScale: 0.07 });
-    const moss = gameMaterial(0x6f8060, { roughness: 0.94, map: stoneMap, bumpMap: stoneBump, bumpScale: 0.07 });
+    const stone = gameMaterial(0x9c9689, { map: stoneMap });
+    const moss = gameMaterial(0x6f8060, { map: stoneMap });
     const sites: Array<[number, number, number]> = [
       [-58, 14, -0.7],
       [60, 54, 1.1],
@@ -1402,9 +1441,8 @@ export class World {
   /** Weathered stone ruins and interactive Prayer Altar at the northern crossroads. */
   private buildPrayerAltar(ax: number, az: number): void {
     const altarMap = this.shared.stoneMats[0].map;
-    const altarBump = this.shared.stoneMats[0].bumpMap;
-    const texturedStone = (color: number, roughness = 0.94): THREE.MeshStandardMaterial =>
-      gameMaterial(color, { roughness, map: altarMap, bumpMap: altarBump, bumpScale: 0.07 });
+    const texturedStone = (color: number): THREE.MeshLambertMaterial =>
+      gameMaterial(color, { map: altarMap });
     const stone = texturedStone(0xa39c8c);
     const darkStone = texturedStone(0x807a70);
     const paleStone = texturedStone(0xc2baa4);
@@ -1538,13 +1576,13 @@ export class World {
       this.colliders.push({ x: gx, z: maxZ, radius: 0.42, tag: 'pasture-gate' });
     }
 
-    // Worn meadow patch and dirt trails inside the fence (cheap Lambert textures).
-    const meadowMat = new THREE.MeshLambertMaterial({
+    // Worn meadow patch and dirt trails inside the fence (unlit baked tints).
+    const meadowMat = new THREE.MeshBasicMaterial({
       color: 0xdbe6b8,
       map: this.terrainMat.map,
       ...GROUND_OVERLAY_OFFSET,
     });
-    const dirtMat = new THREE.MeshLambertMaterial({
+    const dirtMat = new THREE.MeshBasicMaterial({
       color: 0xd8c8a8,
       map: this.roadMat.map,
       ...GROUND_OVERLAY_OFFSET,
@@ -1560,6 +1598,7 @@ export class World {
     patch.position.set(cx, ROAD_Y, cz);
     patch.receiveShadow = true;
     patch.name = 'PastureMeadow';
+    patch.renderOrder = -2;
     this.root.add(patch);
     for (const [ox, oz, r] of [[-2.4, 1.2, 2.2], [3.2, -1.6, 1.8], [0.2, 3.4, 1.5]] as Array<[number, number, number]>) {
       const worn = new THREE.Mesh(new THREE.CircleGeometry(r, 10), dirtMat);
@@ -1567,6 +1606,7 @@ export class World {
       worn.rotation.z = ox;
       worn.position.set(cx + ox, ROAD_Y + 0.014, cz + oz);
       worn.receiveShadow = true;
+      worn.renderOrder = -2;
       this.root.add(worn);
     }
 
@@ -1757,7 +1797,7 @@ export class World {
 
     const dryRing = new THREE.Mesh(
       new THREE.RingGeometry(0.68, 0.84, 18),
-      new THREE.MeshStandardMaterial({ color: 0x74949a, transparent: true, opacity: 0.35, roughness: 0.6 }),
+      new THREE.MeshLambertMaterial({ color: 0x74949a, transparent: true, opacity: 0.35 }),
     );
     dryRing.rotation.x = -Math.PI / 2;
     dryRing.position.y = 0.11;
@@ -1903,7 +1943,7 @@ export class World {
       rune2.scale.set(0.8, 1.2, 0.35);
       this.colliders.push({ x: gx, z: gateZ, radius: 0.55, tag: 'guild-post' });
     }
-    const bannerMat = new THREE.MeshStandardMaterial({ color: 0x2d6f8e, roughness: 0.85, side: THREE.DoubleSide, emissive: 0x0f3344, emissiveIntensity: 0.35 });
+    const bannerMat = new THREE.MeshLambertMaterial({ color: 0x2d6f8e, side: THREE.DoubleSide, emissive: 0x0f3344, emissiveIntensity: 0.35 });
     const banner = shadowMesh(this.root, new THREE.PlaneGeometry(1.6, 0.85), bannerMat, gateX, 3.25, gateZ + 0.36);
     banner.name = 'GuildGateBanner';
     shadowMesh(this.root, new THREE.BoxGeometry(2.0, 0.12, 0.12), this.shared.barkDark, gateX, 3.72, gateZ + 0.34);
@@ -2132,7 +2172,7 @@ export class World {
       stone.scale.set(1.0 + (i % 3) * 0.1, 0.78 + (i % 2) * 0.12, 1.08);
       stone.rotation.set(0.2 * i, a * 1.3, 0.1 * i);
     }
-    const ash = new THREE.Mesh(new THREE.CircleGeometry(0.78, 12), new THREE.MeshStandardMaterial({ color: 0x2c2725, roughness: 1 }));
+    const ash = new THREE.Mesh(new THREE.CircleGeometry(0.78, 12), new THREE.MeshLambertMaterial({ color: 0x2c2725 }));
     ash.rotation.x = -Math.PI / 2;
     ash.position.y = 0.06;
     group.add(ash);
@@ -2293,17 +2333,9 @@ export class World {
       z: body.z,
       r: Math.min(body.rx, body.rz),
     }));
-    const poolMat = new THREE.MeshStandardMaterial({
-      color: 0x337678,
+    const poolMat = new THREE.MeshBasicMaterial({
+      color: 0x4f9998,
       map: this.waterMap ?? undefined,
-      bumpMap: this.waterBumpMap ?? undefined,
-      bumpScale: 0.1,
-      roughness: 0.18,
-      metalness: 0.16,
-      transparent: true,
-      opacity: 0.88,
-      emissive: 0x113330,
-      emissiveIntensity: 0.28,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -4,
@@ -2322,6 +2354,7 @@ export class World {
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(pool.x, WATER_Y, pool.z);
       mesh.receiveShadow = true;
+      mesh.renderOrder = -3;
       this.root.add(mesh);
       // The pool gets a patchy foam ring from the same shared foam material.
       if (this.waterFoamMat) {
@@ -2459,7 +2492,7 @@ export class World {
     shadowMesh(group, triangleGeometry([[-0.58, 0.04, 2.13], [0.58, 0.04, 2.13], [0, 2.05, 0.99]]), hideDark, 0, 0, 0.04);
     const opening = new THREE.Mesh(
       triangleGeometry([[-0.5, 0.05, 2.15], [0.5, 0.05, 2.15], [0, 1.88, 1.05]]),
-      new THREE.MeshStandardMaterial({ color: 0x1c1513, roughness: 1, side: THREE.DoubleSide }),
+      new THREE.MeshLambertMaterial({ color: 0x1c1513, side: THREE.DoubleSide }),
     );
     opening.position.z = 0.05;
     group.add(opening);
@@ -2489,7 +2522,7 @@ export class World {
     pivot.position.set(0, 3.16, 0.06);
     pivot.scale.x = side;
     group.add(pivot);
-    const flagMat = new THREE.MeshStandardMaterial({ color: 0xa63a30, roughness: 0.95, side: THREE.DoubleSide, flatShading: true });
+    const flagMat = new THREE.MeshLambertMaterial({ color: 0xa63a30, side: THREE.DoubleSide, flatShading: true });
     const flagGeo = triangleGeometry([[0.03, 0, 0], [1.18, -0.2, 0.05], [0.97, -0.64, 0.08], [0.58, -0.54, 0.04], [0.42, -0.88, 0.06], [0.03, -0.82, 0]]);
     flagGeo.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]);
     shadowMesh(pivot, flagGeo, flagMat, 0, 0, 0);
@@ -2515,7 +2548,7 @@ export class World {
     for (const side of [-1, 1] as const) {
       const horn = shadowMesh(group, new THREE.ConeGeometry(0.11, 0.62, 5), boneMat, side * 0.42, 2.95, 0.02);
       horn.rotation.z = -side * 0.72;
-      const eyeMat = new THREE.MeshStandardMaterial({ color: 0xff6b3c, emissive: 0xff4a1a, emissiveIntensity: 1.7, roughness: 0.4 });
+      const eyeMat = new THREE.MeshLambertMaterial({ color: 0xff6b3c, emissive: 0xff4a1a, emissiveIntensity: 1.7 });
       const eye = shadowMesh(group, new THREE.OctahedronGeometry(0.075, 0), eyeMat, side * 0.15, 2.58, 0.3);
       eye.scale.set(1.2, 0.8, 0.5);
       this.totemEyes.push(eye);
@@ -2548,7 +2581,7 @@ export class World {
     group.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       const material = Array.isArray(object.material) ? object.material[0] : object.material;
-      const color = (material as THREE.MeshStandardMaterial).color ?? new THREE.Color(1, 1, 1);
+      const color = (material as THREE.MeshLambertMaterial).color ?? new THREE.Color(1, 1, 1);
       object.updateMatrix();
       const source = object.geometry;
       const geometry = source.index ? source.toNonIndexed() : source.clone();
@@ -2577,33 +2610,20 @@ export class World {
     let extraTop: THREE.Object3D | null = null;
 
     if (treeKind === 'normal') {
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.16, 0.35, 1.85, 6), this.shared.trunkMat, 0, 0.92, 0);
+      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.16, 0.35, 1.85, 5), this.shared.trunkMat, 0, 0.92, 0);
       trunk.rotation.y = variant * 0.4;
-      const c1 = shadowMesh(visual, new THREE.ConeGeometry(1.44, 1.9, 7), this.shared.pineMats[0], 0, 2.25, 0);
+      const c1 = shadowMesh(visual, new THREE.ConeGeometry(1.44, 1.9, 4), this.shared.pineMats[0], 0, 2.25, 0);
       c1.rotation.y = variant * 0.33;
-      const c2 = shadowMesh(visual, new THREE.ConeGeometry(1.1, 1.62, 7), this.shared.pineMats[1], 0, 3.16, 0);
+      const c2 = shadowMesh(visual, new THREE.ConeGeometry(1.1, 1.62, 4), this.shared.pineMats[1], 0, 3.16, 0);
       c2.rotation.y = variant * 0.5 + 0.3;
-      const c3 = shadowMesh(visual, new THREE.ConeGeometry(0.76, 1.42, 7), this.shared.pineMats[2], 0, 4.0, 0);
+      const c3 = shadowMesh(visual, new THREE.ConeGeometry(0.76, 1.42, 4), this.shared.pineMats[2], 0, 4.0, 0);
       c3.rotation.y = variant * 0.2 + 0.6;
-      // Layered side boughs break the single-cone silhouette.
-      for (const [a, y, r, mat] of [[0.5, 1.72, 0.78, this.shared.pineMats[0]], [2.9, 2.02, 0.68, this.shared.pineMats[1]], [4.6, 1.56, 0.62, this.shared.pineMats[0]]] as const) {
-        const bough = shadowMesh(visual, new THREE.ConeGeometry(r, 1.25, 6), mat, Math.cos(a) * 0.72, y, Math.sin(a) * 0.72);
-        bough.rotation.z = Math.cos(a) * 0.48;
-        bough.rotation.x = -Math.sin(a) * 0.48;
-        bough.rotation.y = a;
-      }
       extraTop = c3;
       anchorY = 5.05;
     } else if (treeKind === 'oak') {
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.3, 0.48, 2.35, 6), this.shared.trunkMat, 0, 1.17, 0);
+      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.3, 0.48, 2.35, 5), this.shared.trunkMat, 0, 1.17, 0);
       trunk.rotation.y = variant * 0.33;
-      const branch = shadowMesh(visual, new THREE.CylinderGeometry(0.1, 0.17, 1.25, 5), this.shared.trunkMat, 0.64, 2.5, 0.12);
-      branch.rotation.z = -0.88;
-      branch.rotation.x = 0.15;
-      const branch2 = shadowMesh(visual, new THREE.CylinderGeometry(0.09, 0.14, 1.05, 5), this.shared.trunkMat, -0.58, 2.44, -0.14);
-      branch2.rotation.z = 0.82;
-      branch2.rotation.x = -0.18;
-      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.28, 1), this.shared.oakMats[0], 0, 3.46, 0);
+      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.28, 0), this.shared.oakMats[0], 0, 3.46, 0);
       crownMain.scale.set(1.3, 1.06, 1.22);
       crownMain.rotation.y = variant * 0.7;
       const crownRight = shadowMesh(visual, new THREE.IcosahedronGeometry(0.98, 0), this.shared.oakMats[1], 1.0, 3.12, 0.26);
@@ -2612,43 +2632,24 @@ export class World {
       const crownLeft = shadowMesh(visual, new THREE.IcosahedronGeometry(0.94, 0), this.shared.oakMats[2], -0.98, 3.02, -0.24);
       crownLeft.scale.set(1.05, 0.92, 1.0);
       crownLeft.rotation.y = 1.4 + variant;
-      const crownTop = shadowMesh(visual, new THREE.IcosahedronGeometry(0.84, 0), this.shared.oakMats[1], 0.06, 4.36, -0.12);
-      crownTop.rotation.y = variant * 0.9;
-      // Lower leaf clusters and a few acorns add depth beneath the main crown.
-      const crownLowA = shadowMesh(visual, new THREE.IcosahedronGeometry(0.76, 0), this.shared.oakMats[2], -0.5, 2.74, 0.68);
-      crownLowA.scale.set(1.04, 0.82, 0.98);
-      crownLowA.rotation.y = 0.7 + variant;
-      const crownLowB = shadowMesh(visual, new THREE.IcosahedronGeometry(0.7, 0), this.shared.oakMats[0], 0.64, 2.7, -0.58);
-      crownLowB.scale.set(1.0, 0.8, 0.94);
-      crownLowB.rotation.y = 1.9 + variant;
-      const acornMat = gameMaterial(0x8a5a2d, { roughness: 0.85 });
-      for (const [ax, ay, az] of [[0.55, 2.55, 0.72], [-0.72, 2.58, -0.4], [0.15, 2.75, -0.86]] as const) {
-        shadowMesh(visual, new THREE.OctahedronGeometry(0.09, 0), acornMat, ax, ay, az);
-      }
-      extraTop = crownTop;
+      extraTop = crownMain;
       anchorY = 5.25;
     } else if (treeKind === 'willow') {
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.24, 0.4, 2.7, 6), gameMaterial(0x7a6950, { roughness: 0.96 }), 0, 1.35, 0);
+      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.24, 0.4, 2.7, 5), gameMaterial(0x7a6950, { roughness: 0.96 }), 0, 1.35, 0);
       trunk.rotation.y = variant * 0.3;
       trunk.rotation.z = 0.05;
-      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.24, 1), this.shared.willowMats[0], 0, 3.56, 0);
+      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.24, 0), this.shared.willowMats[0], 0, 3.56, 0);
       crownMain.scale.set(1.24, 0.86, 1.18);
       crownMain.rotation.y = variant * 0.6;
       const crownA = shadowMesh(visual, new THREE.IcosahedronGeometry(0.88, 0), this.shared.willowMats[1], 0.98, 3.34, 0.22);
       crownA.scale.set(1.06, 0.8, 0.96);
       const crownB = shadowMesh(visual, new THREE.IcosahedronGeometry(0.86, 0), this.shared.willowMats[2], -0.96, 3.3, -0.18);
       crownB.scale.set(1.02, 0.8, 0.94);
-      const crownC = shadowMesh(visual, new THREE.IcosahedronGeometry(0.82, 0), this.shared.willowMats[1], 0.12, 4.0, 0.42);
-      crownC.scale.set(1.0, 0.72, 0.94);
-      const crownLow = shadowMesh(visual, new THREE.IcosahedronGeometry(0.72, 0), this.shared.willowMats[0], -0.18, 2.86, 0.74);
-      crownLow.scale.set(1.05, 0.7, 0.95);
-      crownLow.rotation.y = 0.8 + variant;
-      extraTop = crownC;
-      // Drooping willow fronds.
+      extraTop = crownMain;
+      // Two drooping willow fronds keep the silhouette light.
       const frondMat = gameMaterial(0x9cbc86, { roughness: 0.94 });
       const frondSpecs: Array<[number, number, number, number]> = [
-        [0.9, 3.0, 0.5, 1.4], [-0.95, 2.95, -0.4, 1.5], [0.2, 2.9, 0.98, 1.3], [-0.35, 2.95, -0.95, 1.4],
-        [1.2, 3.15, -0.35, 1.2], [-1.15, 3.1, 0.42, 1.25], [0.1, 2.95, -1.05, 1.3], [0.55, 3.0, -0.85, 1.15],
+        [0.9, 3.0, 0.5, 1.4], [-0.95, 2.95, -0.4, 1.5],
       ];
       for (const [fx, fy, fz, len] of frondSpecs) {
         const frond = shadowMesh(visual, new THREE.ConeGeometry(0.16, len, 4), frondMat, fx, fy - len * 0.42, fz);
@@ -2659,36 +2660,27 @@ export class World {
       anchorY = 5.1;
     } else if (treeKind === 'yew') {
       // Yew: dark, dense columnar crown with red berries.
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.26, 0.42, 2.45, 6), this.shared.barkDark, 0, 1.22, 0);
+      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.26, 0.42, 2.45, 5), this.shared.barkDark, 0, 1.22, 0);
       trunk.rotation.y = variant * 0.33;
       const layerSpecs: Array<[number, number, number]> = [[1.18, 1.65, 2.95], [1.02, 1.55, 3.85], [0.82, 1.42, 4.66], [0.6, 1.25, 5.38]];
       layerSpecs.forEach(([r, h, y], i) => {
-        const layer = shadowMesh(visual, new THREE.ConeGeometry(r, h, 7), this.shared.yewMats[i % 3], 0, y, 0);
+        const layer = shadowMesh(visual, new THREE.ConeGeometry(r, h, 4), this.shared.yewMats[i % 3], 0, y, 0);
         layer.rotation.y = variant * 0.4 + i * 0.55;
         if (i === layerSpecs.length - 1) extraTop = layer;
       });
-      // Side sprigs break the column into layered boughs.
-      for (const [a, y, r] of [[0.7, 2.75, 0.62], [2.5, 3.35, 0.55], [4.4, 2.5, 0.58]] as const) {
-        const sprig = shadowMesh(visual, new THREE.ConeGeometry(r, 1.2, 6), this.shared.yewMats[1], Math.cos(a) * 0.62, y, Math.sin(a) * 0.62);
-        sprig.rotation.z = Math.cos(a) * 0.34;
-        sprig.rotation.x = -Math.sin(a) * 0.34;
-        sprig.rotation.y = a;
-      }
       const berryMat = gameMaterial(0xd63b2f, { emissive: 0x6e150e, emissiveIntensity: 0.55, roughness: 0.45 });
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * TAU + variant * 0.4;
-        const y = 2.9 + (i % 4) * 0.42;
-        const r = 1.05 - (i % 4) * 0.16;
+      for (let i = 0; i < 2; i++) {
+        const a = (i / 2) * TAU + variant * 0.4;
+        const y = 2.9 + (i % 2) * 0.62;
+        const r = 1.05 - (i % 2) * 0.18;
         shadowMesh(visual, new THREE.OctahedronGeometry(0.085, 0), berryMat, Math.cos(a) * r, y, Math.sin(a) * r);
       }
       anchorY = 6.05;
     } else {
       // Magic Tree: pale silver bark, teal-violet crown and glowing stars.
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.27, 0.44, 2.65, 6), this.shared.magicBark, 0, 1.32, 0);
+      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.27, 0.44, 2.65, 5), this.shared.magicBark, 0, 1.32, 0);
       trunk.rotation.y = variant * 0.33;
-      const rootFlare = shadowMesh(visual, new THREE.CylinderGeometry(0.44, 0.62, 0.5, 6), this.shared.magicBark, 0, 0.25, 0);
-      rootFlare.rotation.y = 0.4 + variant * 0.2;
-      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.38, 1), this.shared.magicMats[0], 0, 3.58, 0);
+      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.38, 0), this.shared.magicMats[0], 0, 3.58, 0);
       crownMain.scale.set(1.18, 1.0, 1.15);
       crownMain.rotation.y = variant * 0.55;
       const crownA = shadowMesh(visual, new THREE.IcosahedronGeometry(0.95, 0), this.shared.magicMats[1], 1.02, 3.42, 0.28);
@@ -2697,24 +2689,17 @@ export class World {
       crownB.scale.set(1.02, 0.84, 0.96);
       const crownC = shadowMesh(visual, new THREE.IcosahedronGeometry(0.86, 0), this.shared.magicMats[1], 0.1, 4.42, -0.1);
       crownC.rotation.y = variant;
-      const crownLowA = shadowMesh(visual, new THREE.IcosahedronGeometry(0.68, 0), this.shared.magicMats[2], -0.42, 2.92, 0.62);
-      crownLowA.scale.set(1.0, 0.8, 0.94);
-      const crownLowB = shadowMesh(visual, new THREE.IcosahedronGeometry(0.62, 0), this.shared.magicMats[0], 0.58, 2.88, -0.52);
-      crownLowB.scale.set(1.0, 0.78, 0.9);
       extraTop = crownC;
       const glowMat = new THREE.MeshBasicMaterial({ color: 0xa8fff4, transparent: true, opacity: 0.92, toneMapped: false, fog: false });
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * TAU + variant * 0.5;
-        const y = 2.95 + (i % 4) * 0.44;
-        const r = 1.32 - (i % 4) * 0.18;
+      for (let i = 0; i < 2; i++) {
+        const a = (i / 2) * TAU + variant * 0.5;
+        const y = 2.95 + (i % 2) * 0.62;
+        const r = 1.32 - (i % 2) * 0.18;
         const star = shadowMesh(visual, new THREE.OctahedronGeometry(0.09, 0), glowMat, Math.cos(a) * r, y, Math.sin(a) * r);
         star.scale.set(0.8, 1.35, 0.8);
       }
       const violetMat = new THREE.MeshBasicMaterial({ color: 0xd7b3ff, transparent: true, opacity: 0.9, toneMapped: false, fog: false });
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * TAU + 0.5 + variant * 0.3;
-        shadowMesh(visual, new THREE.OctahedronGeometry(0.075, 0), violetMat, Math.cos(a) * 0.86, 4.0 + (i % 2) * 0.34, Math.sin(a) * 0.86);
-      }
+      shadowMesh(visual, new THREE.OctahedronGeometry(0.075, 0), violetMat, Math.cos(0.5) * 0.86, 4.0, Math.sin(0.5) * 0.86);
       anchorY = 6.35;
     }
 
@@ -2737,12 +2722,10 @@ export class World {
     const main = shadowMesh(visual, new THREE.DodecahedronGeometry(0.98, 0), stoneA, 0, 0.62, 0);
     main.scale.set(1.12, 0.9, 1.04);
     main.rotation.set(0.25, 0.7, 0.12);
-    const shoulder = shadowMesh(visual, new THREE.IcosahedronGeometry(0.56, 0), stoneB, 0.66, 0.34, 0.3);
-    shoulder.scale.set(1.05, 0.8, 0.92);
-    const shoulder2 = shadowMesh(visual, new THREE.IcosahedronGeometry(0.5, 0), stoneA, -0.6, 0.3, -0.3);
-    shoulder2.scale.set(0.95, 0.72, 0.92);
+    void stoneB;
 
-    const crystalGeo = oreTier === 'tin' ? new THREE.DodecahedronGeometry(1, 0) : new THREE.OctahedronGeometry(1, 0);
+    // Every ore vein crystal is a cheap 8-triangle octahedron.
+    const crystalGeo = new THREE.OctahedronGeometry(1, 0);
     const baseSpecs: Array<[number, number, number, number, number, number]> = [
       [0.24, 1.12, 0.06, 0.24, 0.64, 0.05],
       [-0.38, 0.98, 0.22, 0.18, 0.48, -0.24],
@@ -2753,32 +2736,19 @@ export class World {
     // rounded nuggets, iron chunky dark-blooded spikes, mithril tall crystal
     // spires and runite a dense crown of large shards.
     const specs = oreTier === 'runite'
-      ? [...baseSpecs, [0.42, 0.84, 0.34, 0.19, 0.52, 0.3], [-0.32, 1.24, -0.12, 0.18, 0.56, -0.32], [0.02, 0.68, 0.56, 0.14, 0.36, 0.1], [-0.5, 0.8, 0.28, 0.13, 0.3, -0.42]]
+      ? [...baseSpecs, [0.42, 0.84, 0.34, 0.19, 0.52, 0.3], [-0.32, 1.24, -0.12, 0.18, 0.56, -0.32]]
       : oreTier === 'mithril'
-        ? [...baseSpecs, [0.42, 0.84, 0.34, 0.17, 0.48, 0.3], [-0.3, 1.24, -0.12, 0.16, 0.52, -0.32], [0.2, 1.34, 0.16, 0.12, 0.38, 0.08]]
+        ? [...baseSpecs, [0.42, 0.84, 0.34, 0.17, 0.48, 0.3], [-0.3, 1.24, -0.12, 0.16, 0.52, -0.32]]
         : oreTier === 'iron'
-          ? [...baseSpecs, [0.48, 0.88, 0.22, 0.21, 0.54, 0.36], [-0.38, 1.16, 0.28, 0.19, 0.48, -0.3], [-0.22, 0.78, 0.52, 0.16, 0.34, -0.12]]
+          ? [...baseSpecs, [0.48, 0.88, 0.22, 0.21, 0.54, 0.36]]
           : oreTier === 'tin'
-            ? [...baseSpecs, [0.46, 0.76, 0.38, 0.15, 0.26, 0.32], [-0.46, 0.72, 0.34, 0.14, 0.24, -0.3], [0.08, 1.22, -0.34, 0.13, 0.28, 0.12]]
-            : [...baseSpecs, [0.46, 0.84, 0.34, 0.16, 0.42, 0.32]];
-    let mainCrystal: THREE.Mesh | null = null;
+            ? [...baseSpecs, [0.46, 0.76, 0.38, 0.15, 0.26, 0.32]]
+            : baseSpecs;
     specs.forEach(([cx, cy, cz, sx, sy, rz], i) => {
       const crystal = shadowMesh(visual, crystalGeo, crystalMat, cx, cy, cz);
       crystal.scale.set(sx, sy, sx);
       crystal.rotation.set(0.12 * (i - 1), i * 0.7, rz);
-      if (i === 0) mainCrystal = crystal;
     });
-    if (oreTier === 'mithril' || oreTier === 'runite') {
-      const ring = shadowMesh(visual, new THREE.TorusGeometry(0.62, 0.055, 4, 10), crystalMat, 0, 0.82, 0);
-      ring.rotation.x = Math.PI / 2;
-      ring.rotation.z = 0.24;
-    }
-    // A few extra glinting shards scattered on the shoulders.
-    for (const [gx, gy, gz, s] of [[-0.62, 0.56, 0.18, 0.11], [0.56, 0.52, -0.34, 0.1], [0.08, 0.5, 0.62, 0.095]] as const) {
-      const glint = shadowMesh(visual, new THREE.OctahedronGeometry(1, 0), crystalMat, gx, gy, gz);
-      glint.scale.set(s * 0.7, s * 1.5, s * 0.7);
-      glint.rotation.set(0.3, gx * 3, 0.4);
-    }
 
     const rubbleMat = this.shared.rockMats[1];
     for (const [rx, ry, rz, s] of [[0.2, 0.18, 0.12, 0.34], [-0.35, 0.15, -0.1, 0.28], [0.05, 0.13, -0.38, 0.24]] as const) {
@@ -2892,91 +2862,198 @@ export class World {
     this.nodeBindings.set(node, { main: [], depleted: [], rotY, scale });
   }
 
-  /** Builds one global InstancedMesh batch per prop prototype (few draw calls). */
+  /**
+   * Adds one temporary tree/rock mesh per node in its chunk. StaticGeometryBuilder
+   * merges all of them into that chunk's single static mesh, so every active
+   * chunk costs one draw call instead of dozens of per-type batches.
+   */
   private finalizeResourceInstances(): void {
-    const treeBatches = new Map<string, Array<{ node: ResourceNode; base: THREE.Matrix4 }>>();
-    const rockBatches = new Map<string, Array<{ node: ResourceNode; base: THREE.Matrix4 }>>();
-    const stumpItems: Array<{ node: ResourceNode; base: THREE.Matrix4 }> = [];
-    const rubbleItems: Array<{ node: ResourceNode; base: THREE.Matrix4 }> = [];
+    this.resourceMergeMeshes.clear();
+    this.resourceSlots.clear();
     for (const [node, meta] of this.resourceMeta) {
-      const item = { node, base: meta.base };
-      if (meta.kind === 'tree') {
-        const list = treeBatches.get(meta.key) ?? [];
-        list.push(item);
-        treeBatches.set(meta.key, list);
-        stumpItems.push(item);
-      } else {
-        const list = rockBatches.get(meta.key) ?? [];
-        list.push(item);
-        rockBatches.set(meta.key, list);
-        rubbleItems.push(item);
-      }
-    }
-    const addMainBatch = (
-      batches: Map<string, Array<{ node: ResourceNode; base: THREE.Matrix4 }>>,
-      protos: Map<string, THREE.BufferGeometry>,
-      prefix: string,
-    ): void => {
-      for (const [key, items] of batches) {
-        const geometry = protos.get(key);
-        if (!geometry) continue;
-        const mesh = new THREE.InstancedMesh(geometry, this.instancedPropMat, items.length);
-        mesh.name = `${prefix}-${key}`;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-        for (let i = 0; i < items.length; i++) {
-          mesh.setMatrixAt(i, items[i].base);
-          const binding = this.nodeBindings.get(items[i].node);
-          binding?.main.push({ mesh, index: i });
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-        this.globalProps.add(mesh);
-      }
-    };
-    addMainBatch(treeBatches, this.treeProtos, 'Trees');
-    // One InstancedMesh per ore tier; each prototype already carries its own
-    // baked vein colour (copper, tin, iron, mithril, runite).
-    addMainBatch(rockBatches, this.rockProtos, 'Rocks');
-    const addDepletedBatch = (
-      items: Array<{ node: ResourceNode; base: THREE.Matrix4 }>,
-      geometry: THREE.BufferGeometry | null,
-      name: string,
-    ): void => {
-      if (!geometry || items.length === 0) return;
-      const mesh = new THREE.InstancedMesh(geometry, this.instancedPropMat, items.length);
-      mesh.name = name;
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
+      const geometry = meta.kind === 'tree' ? this.treeProtos.get(meta.key) : this.rockProtos.get(meta.key);
+      if (!geometry) continue;
+      const mesh = new THREE.Mesh(geometry, this.instancedPropMat);
+      mesh.name = `Resource-${meta.kind}-${meta.key}`;
+      mesh.position.set(node.x, 0, node.z);
+      mesh.quaternion.setFromAxisAngle(this.yAxis, meta.rotY);
+      mesh.scale.setScalar(meta.scale);
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
       mesh.frustumCulled = false;
-      // Nothing depleted at build time: skip the draw call until needed.
-      mesh.count = 0;
-      for (let i = 0; i < items.length; i++) {
-        mesh.setMatrixAt(i, this.zeroMatrix);
-        const binding = this.nodeBindings.get(items[i].node);
-        binding?.depleted.push({ mesh, index: i });
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      this.depletedBatchInfos.push({ mesh, nodes: items.map((item) => item.node) });
-      this.globalProps.add(mesh);
-    };
-    addDepletedBatch(stumpItems, this.stumpProto, 'TreeStumps');
-    addDepletedBatch(rubbleItems, this.rockRubbleProto, 'RockRubble');
+      this.chunkGroups[node.chunkIndex].add(mesh);
+      this.resourceMergeMeshes.set(mesh, node);
+    }
   }
 
-  private applyNodeShake(node: ResourceNode, angle: number): void {
-    const binding = this.nodeBindings.get(node);
-    if (!binding) return;
-    this.instQuat.setFromAxisAngle(this.yAxis, binding.rotY);
-    this.instQuatZ.setFromAxisAngle(this.zAxis, angle);
-    this.instQuat.multiply(this.instQuatZ);
-    this.instVec.set(node.x, 0, node.z);
-    this.instScale.setScalar(binding.scale);
-    this.instMatrix.compose(this.instVec, this.instQuat, this.instScale);
-    for (const entry of binding.main) {
-      entry.mesh.setMatrixAt(entry.index, node.depleted ? this.zeroMatrix : this.instMatrix);
-      entry.mesh.instanceMatrix.needsUpdate = true;
+  /**
+   * Records merged static meshes plus the vertex ranges of trees/rocks and
+   * grass tufts. Harvest and the graphics toggle can hide/show those ranges
+   * by editing positions in place, with no scene rebuild or reload.
+   */
+  private handleOpaqueMerged(merged: THREE.Mesh, offsets: Map<THREE.Mesh, { start: number; count: number }>): void {
+    this.staticMergedMeshes.push(merged);
+    this.atlasMaterial = Array.isArray(merged.material) ? merged.material[0] : merged.material;
+    const pos = merged.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!pos || !(pos.array instanceof Float32Array)) return;
+    const arr = pos.array;
+    for (const [source, range] of offsets) {
+      const node = this.resourceMergeMeshes.get(source);
+      if (node) {
+        const start = range.start * 3;
+        const end = start + range.count * 3;
+        this.resourceSlots.set(node, {
+          mesh: merged,
+          start: range.start,
+          count: range.count,
+          mainPos: arr.slice(start, end),
+          depletedMesh: null,
+        });
+        this.resourceMergeMeshes.delete(source);
+        continue;
+      }
+      if (source.name === 'ClutterMeadow') {
+        const start = range.start * 3;
+        this.grassSlots.push({
+          mesh: merged,
+          start: range.start,
+          count: range.count,
+          mainPos: arr.slice(start, start + range.count * 3),
+        });
+      }
     }
+  }
+
+  get quality(): GraphicsQuality {
+    return this.graphicsQuality;
+  }
+
+  /** Collects materials/meshes that the Low/High toggle swaps in place. */
+  private prepareGraphicsToggle(): void {
+    if (this.graphicsPrepared) return;
+    this.graphicsPrepared = true;
+    const seen = new Set<THREE.Material>();
+    const skipName = (name: string): boolean =>
+      name.includes('ContactShadow') || name.includes('WildernessBanner');
+    const consider = (mesh: THREE.Mesh, material: THREE.Material, name: string): void => {
+      if (material === this.atlasMaterial) return;
+      if (material === this.waterFoamMat) {
+        this.foamMeshes.push(mesh);
+      }
+      const m = material as THREE.Material & { map?: THREE.Texture | null; color?: THREE.Color };
+      if (!m.map || seen.has(material) || skipName(name)) return;
+      seen.add(material);
+      const highColor = m.color ? m.color.clone() : null;
+      // Plaza colour was a texture brightener; bring it back to a clean flat tint.
+      const lowColor = name === 'VillageCobblePlaza' && m.color ? new THREE.Color(1.08, 1.04, 0.96) : highColor;
+      this.mapMaterials.push({ material: m as THREE.Material & { map: THREE.Texture | null; color?: THREE.Color }, map: m.map, highColor, lowColor });
+    };
+    this.root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.Points)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!material) continue;
+        if (object instanceof THREE.Mesh) {
+          if (material === this.staticPropMat) {
+            if (!this.staticPropMeshes.includes(object)) this.staticPropMeshes.push(object);
+          }
+          consider(object, material, object.name);
+        }
+      }
+    });
+  }
+
+  /** Switches world visuals between clean vertex-colour Low and textured High. */
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    if (!this.graphicsPrepared) this.prepareGraphicsToggle();
+    this.graphicsQuality = quality;
+    const low = quality === 'low';
+    for (const entry of this.mapMaterials) {
+      const material = entry.material;
+      material.map = low ? null : entry.map;
+      if (material.color && entry.highColor && entry.lowColor) {
+        material.color.copy(low ? entry.lowColor : entry.highColor);
+      }
+      material.needsUpdate = true;
+    }
+    const highStatic = this.atlasMaterial ?? this.staticPropMat;
+    for (const mesh of this.staticMergedMeshes) {
+      mesh.material = low ? this.lowStaticMat : highStatic;
+    }
+    for (const mesh of this.staticPropMeshes) {
+      mesh.material = low ? this.lowStaticMat : this.staticPropMat;
+    }
+    for (const slot of this.resourceSlots.values()) {
+      if (slot.depletedMesh) slot.depletedMesh.material = low ? this.lowStaticMat : this.staticPropMat;
+    }
+    this.instancedPropMat = low ? this.lowStaticMat : this.staticPropMat;
+    for (const slot of this.grassSlots) {
+      const pos = slot.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      if (low) arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
+      else arr.set(slot.mainPos, slot.start * 3);
+      pos.needsUpdate = true;
+    }
+    for (const mesh of this.foamMeshes) {
+      mesh.visible = !low;
+    }
+    if (low) {
+      if (this.waterMap) this.waterMap.offset.set(0, 0);
+      if (this.waterFoamMat) (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.76;
+    }
+  }
+
+  /** Instanced tree/rock buffers are static after startup; no runtime shake uploads. */
+  private applyNodeShake(node: ResourceNode, angle: number): void {
+    if (this.nodeBindings.has(node)) return;
+    node.root.rotation.z = angle;
+  }
+
+  private nodeGridKey(cx: number, cz: number): number {
+    return (cx + 256) * 2048 + (cz + 256);
+  }
+
+  private buildNodeGrid(): void {
+    this.nodeGrid.clear();
+    for (const node of this.allNodes) {
+      const cx = Math.floor(node.x / NODE_CELL);
+      const cz = Math.floor(node.z / NODE_CELL);
+      const key = this.nodeGridKey(cx, cz);
+      let list = this.nodeGrid.get(key);
+      if (!list) {
+        list = [];
+        this.nodeGrid.set(key, list);
+      }
+      list.push(node);
+    }
+  }
+
+  /** Visits resource nodes near a point using the spatial grid (no full-array scan). */
+  private forEachNodeNear(x: number, z: number, radius: number, fn: (node: ResourceNode) => void): void {
+    const reach = radius + NODE_QUERY_PAD;
+    const minCx = Math.floor((x - reach) / NODE_CELL);
+    const maxCx = Math.floor((x + reach) / NODE_CELL);
+    const minCz = Math.floor((z - reach) / NODE_CELL);
+    const maxCz = Math.floor((z + reach) / NODE_CELL);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const list = this.nodeGrid.get(this.nodeGridKey(cx, cz));
+        if (!list) continue;
+        for (const node of list) fn(node);
+      }
+    }
+  }
+
+  /** Collects the 40-unit active node list via the spatial grid; no buffer writes. */
+  private updateNearbyNodes(px: number, pz: number): void {
+    const nearby: ResourceNode[] = [];
+    this.forEachNodeNear(px, pz, INSTANCE_CULL_RADIUS, (node) => {
+      if (!this.chunks[node.chunkIndex].active) return;
+      const dx = node.x - px;
+      const dz = node.z - pz;
+      if (dx * dx + dz * dz <= INSTANCE_CULL_SQ) nearby.push(node);
+    });
+    this.nearbyNodes = nearby;
   }
 
   // ---------------------------------------------------------------------------
@@ -2997,7 +3074,8 @@ export class World {
   }
 
   private pushOutOfColliders(position: THREE.Vector3, radius: number, skipCampfire: boolean): void {
-    const reach = 10 + this.colliderMaxRadius;
+    // Only test obstacles near the hero (8-unit reach, spatial grid buckets).
+    const reach = COLLIDER_REACH + radius;
     const minCx = Math.floor((position.x - reach) / COLLIDER_CELL);
     const maxCx = Math.floor((position.x + reach) / COLLIDER_CELL);
     const minCz = Math.floor((position.z - reach) / COLLIDER_CELL);
@@ -3033,6 +3111,7 @@ export class World {
           const minDist = collider.radius + radius;
           const distSq = dx * dx + dz * dz;
           if (distSq >= minDist * minDist) continue;
+          if (distSq > (COLLIDER_REACH + collider.radius + radius) ** 2) continue;
           const dist = Math.sqrt(distSq);
           if (dist < 0.0001) {
             if (lenSq > 1e-8) {
@@ -3187,27 +3266,41 @@ export class World {
   }
 
   private setNodeDepleted(node: ResourceNode, depleted: boolean): void {
+    const changed = node.depleted !== depleted;
     node.depleted = depleted;
     node.visual.visible = !depleted;
     node.depletedVisual.visible = depleted;
     if (depleted) node.shake = 0;
-    const binding = this.nodeBindings.get(node);
+    const slot = this.resourceSlots.get(node);
     const meta = this.resourceMeta.get(node);
-    if (!binding || !meta) return;
-    for (const entry of binding.main) {
-      entry.mesh.setMatrixAt(entry.index, depleted ? this.zeroMatrix : meta.base);
-      entry.mesh.instanceMatrix.needsUpdate = true;
-    }
-    for (const entry of binding.depleted) {
-      entry.mesh.setMatrixAt(entry.index, depleted ? meta.base : this.zeroMatrix);
-      entry.mesh.instanceMatrix.needsUpdate = true;
-    }
-    for (const info of this.depletedBatchInfos) {
-      if (info.mesh === binding.depleted[0]?.mesh) {
-        info.mesh.count = info.nodes.some((node) => node.depleted) ? info.nodes.length : 0;
-        break;
+    if (!slot || !meta || !changed) return;
+    // Event-driven only: collapse/restore this tree or rock's vertex range in
+    // the chunk mesh, and swap in a small stump/rubble mesh while depleted.
+    const pos = slot.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    if (depleted) {
+      arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
+      const proto = meta.kind === 'tree' ? this.stumpProto : this.rockRubbleProto;
+      if (proto && !slot.depletedMesh) {
+        const stump = new THREE.Mesh(proto, this.instancedPropMat);
+        stump.name = `Depleted-${node.id}`;
+        stump.position.set(node.x, 0, node.z);
+        stump.rotation.y = meta.rotY;
+        stump.scale.setScalar(meta.scale);
+        stump.updateMatrix();
+        stump.matrixAutoUpdate = false;
+        stump.frustumCulled = false;
+        this.chunkGroups[node.chunkIndex].add(stump);
+        slot.depletedMesh = stump;
+      }
+    } else {
+      arr.set(slot.mainPos, slot.start * 3);
+      if (slot.depletedMesh) {
+        slot.depletedMesh.removeFromParent();
+        slot.depletedMesh = null;
       }
     }
+    pos.needsUpdate = true;
   }
 
   findInteraction(position: THREE.Vector3, skills: SkillsState, upgrades: Upgrades): InteractionTarget | null {
@@ -3234,12 +3327,13 @@ export class World {
       };
     }
 
-    for (const node of this.allNodes) {
-      if (node.depleted) continue;
+    // Only nearby resource nodes are checked (spatial grid, 8-unit bucket scan).
+    this.forEachNodeNear(position.x, position.z, 8, (node) => {
+      if (node.depleted) return;
       const nodeRange = node.kind === 'fish' ? 4.2 : range;
       const dist = Math.hypot(position.x - node.x, position.z - node.z);
       const gap = dist - node.radius;
-      if (gap > nodeRange || gap >= bestGap) continue;
+      if (gap > nodeRange || gap >= bestGap) return;
       let blocked: string | null = null;
       let kind: 'rock' | 'tree' | 'fish' = 'tree';
       let verb = 'Chop';
@@ -3267,7 +3361,7 @@ export class World {
         boss: null,
         livestock: null,
       };
-    }
+    });
 
     for (const animal of this.herd.animals) {
       if (!animal.alive) continue;
@@ -3410,7 +3504,7 @@ export class World {
   }
 
   resetAll(): void {
-    this.simClock.reset();
+    this.simTickCount = 0;
     for (const node of this.allNodes) {
       node.hitsLeft = node.maxHits;
       node.respawnAt = 0;
@@ -3428,23 +3522,38 @@ export class World {
   // Per-frame animation and world simulation
   // ---------------------------------------------------------------------------
 
-  /** Fixed 10Hz tick: resource respawn timers and all enemy/boss AI. */
+  /** 150ms tick: resource respawn timers, enemy/boss AI, herd movement and 40-unit culling. */
+  private runIntervalTick(): void {
+    const options = this.lastOptions;
+    if (!options) return;
+    const px = options.playerPos.x;
+    const pz = options.playerPos.z;
+    this.simTickCount += 1;
+    this.updateChunks(px, pz);
+    this.updateNearbyNodes(px, pz);
+    this.runSimulationTick(SIM_STEP, options);
+    this.herd.update(SIM_STEP, this.lastTime, px, pz);
+  }
+
+  /** Fixed 150ms tick: only entities within 40 units of the hero are simulated. */
   private runSimulationTick(step: number, options: WorldUpdateOptions): void {
     const nowMs = performance.now();
-    for (const node of this.allNodes) {
-      if (!this.chunks[node.chunkIndex].active) continue;
+    this.forEachNodeNear(options.playerPos.x, options.playerPos.z, ENTITY_SLEEP_DISTANCE, (node) => {
+      if (!this.chunks[node.chunkIndex].active) return;
+      const ndx = node.x - options.playerPos.x;
+      const ndz = node.z - options.playerPos.z;
+      if (ndx * ndx + ndz * ndz > ENTITY_SLEEP_SQ) return;
       if (node.depleted && nowMs >= node.respawnAt) {
         node.hitsLeft = node.maxHits;
         node.respawnAt = 0;
         this.setNodeDepleted(node, false);
       }
-    }
+    });
 
-    const sleepSq = ENEMY_SLEEP_DISTANCE * ENEMY_SLEEP_DISTANCE;
     for (const enemy of this.enemies) {
       const ex = enemy.root.position.x - options.playerPos.x;
       const ez = enemy.root.position.z - options.playerPos.z;
-      if (ex * ex + ez * ez > sleepSq) {
+      if (ex * ex + ez * ez > ENTITY_SLEEP_SQ) {
         enemy.sleep();
         continue;
       }
@@ -3456,7 +3565,7 @@ export class World {
     for (const boss of this.bosses) {
       const bx = boss.root.position.x - options.playerPos.x;
       const bz = boss.root.position.z - options.playerPos.z;
-      if (bx * bx + bz * bz > sleepSq) {
+      if (bx * bx + bz * bz > ENTITY_SLEEP_SQ) {
         boss.sleep();
         continue;
       }
@@ -3473,29 +3582,24 @@ export class World {
   }
 
   update(dt: number, time: number, options: WorldUpdateOptions): void {
-    this.updateChunks(options.playerPos.x, options.playerPos.z);
-    this.updateGrassCulling(options.playerPos.x, options.playerPos.z);
+    // Keep the latest frame state for the 150ms simulation interval.
+    this.lastOptions = options;
+    this.lastTime = time;
+    // Simulation states are authoritative now; no interpolation offset.
+    const alpha = 1;
 
-    // Fixed 100ms simulation tick, decoupled from the 60 FPS render loop.
-    const steps = this.simClock.advance(dt);
-    for (let i = 0; i < steps; i++) this.runSimulationTick(0.1, options);
-    const alpha = this.simClock.alpha;
-
-    // Resource shake and fish bob animation (active chunks only).
-    for (let index = 0; index < this.allNodes.length; index++) {
-      const node = this.allNodes[index];
-      if (!this.chunks[node.chunkIndex].active) continue;
+    // Resource shake and fish bob animation (40-unit active list only).
+    const nearby = this.nearbyNodes;
+    for (let index = 0; index < nearby.length; index++) {
+      const node = nearby[index];
       if (node.shake > 0) {
         node.shake = Math.max(0, node.shake - dt);
         const angle = Math.sin(time * 52 + index * 1.7) * 0.05 * (node.shake / 0.4);
-        if (this.nodeBindings.has(node)) {
-          this.applyNodeShake(node, angle);
-        } else {
-          node.root.rotation.z = angle;
-        }
-      } else if (node.root.rotation.z !== 0) {
+        // Instanced tree/rock buffers never upload at runtime; only non-instanced
+        // props (fish bobbers) use direct rotation.
+        if (!this.nodeBindings.has(node)) node.root.rotation.z = angle;
+      } else if (node.root.rotation.z !== 0 && !this.nodeBindings.has(node)) {
         node.root.rotation.z = 0;
-        if (this.nodeBindings.has(node)) this.applyNodeShake(node, 0);
       }
       if (node.kind === 'fish' && node.extraTop && !node.depleted) {
         const pulse = 1 + 0.14 * Math.sin(time * 4.2 + node.x * 0.7);
@@ -3538,29 +3642,42 @@ export class World {
       }
     }
 
-    // Grass, wildflower and pebble wind sway (active chunk batches only).
-    this.clutterWindUniform.value = time;
-
-    // Water shimmer texture scroll, ripple-bump drift and gentle foam motion.
-    if (this.waterMap) {
-      this.waterMap.offset.x = time * 0.022;
-      this.waterMap.offset.y = time * 0.03;
-    }
-    if (this.waterBumpMap) {
-      this.waterBumpMap.offset.x = time * 0.034;
-      this.waterBumpMap.offset.y = -time * 0.041;
-    }
-    if (this.waterFoamMap) {
-      this.waterFoamMap.offset.x = time * 0.085;
-      this.waterFoamMap.offset.y = 0.02 * Math.sin(time * 1.1);
-    }
-    if (this.waterFoamMat) {
-      (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.76 + 0.1 * Math.sin(time * 1.8);
+    // Water: simple UV offset scrolling only. No vertex displacement, bump
+    // map work or per-frame buffer uploads; foam stays a gentle alpha pulse.
+    // Low mode freezes water and hides foam for a clean static look.
+    if (this.graphicsQuality === 'high') {
+      if (this.waterMap) {
+        this.waterMap.offset.x = (time * 0.022) % 1;
+        this.waterMap.offset.y = (time * 0.03) % 1;
+      }
+      if (this.waterFoamMap) {
+        this.waterFoamMap.offset.x = (time * 0.085) % 1;
+        this.waterFoamMap.offset.y = 0.02 * Math.sin(time * 1.1);
+      }
+      if (this.waterFoamMat) {
+        (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.76 + 0.1 * Math.sin(time * 1.8);
+      }
     }
 
-    // Rising spark particles above the spawn campfire and blacksmith forge.
+    // Rising spark particles: all emitters share one global InstancedMesh.
     const sparkDummy = this.sparkDummy;
+    const px = options.playerPos.x;
+    const pz = options.playerPos.z;
+    let anySparkNear = false;
+    let sparkDirty = false;
     for (const source of this.sparkSources) {
+      const sdx = source.originX - px;
+      const sdz = source.originZ - pz;
+      const near = sdx * sdx + sdz * sdz <= ENTITY_SLEEP_SQ;
+      if (source.active !== near) {
+        source.active = near;
+        if (!near) {
+          for (let i = 0; i < source.count; i++) source.mesh.setMatrixAt(source.offset + i, this.zeroMatrix);
+          sparkDirty = true;
+        }
+      }
+      if (!near) continue;
+      anySparkNear = true;
       for (let i = 0; i < source.count; i++) {
         const cycle = 1.5 + (i % 3) * 0.32;
         const t = ((((time * source.speed + i * 0.37 + source.seed) % cycle) + cycle) % cycle) / cycle;
@@ -3575,25 +3692,13 @@ export class World {
         sparkDummy.scale.setScalar(s);
         sparkDummy.rotation.set(time * 2.4 + i, time * 1.8 + i * 0.7, 0);
         sparkDummy.updateMatrix();
-        source.mesh.setMatrixAt(i, sparkDummy.matrix);
+        source.mesh.setMatrixAt(source.offset + i, sparkDummy.matrix);
       }
-      source.mesh.instanceMatrix.needsUpdate = true;
+      sparkDirty = true;
     }
-
-    // Water ripples (one global instanced batch; always animate).
-    const waveDummy = this.waveDummy;
-    for (const wave of this.waveMeshes) {
-      const breathe = 0.92 + 0.1 * Math.sin(time * 0.8 + wave.phase);
-      waveDummy.position.set(
-        wave.baseX + Math.sin(time * 0.45 + wave.phase) * 0.55,
-        wave.y,
-        wave.baseZ + Math.cos(time * 0.36 + wave.phase) * 0.38,
-      );
-      waveDummy.rotation.set(0, wave.rotY, 0);
-      waveDummy.scale.set(wave.sx * breathe, 1, wave.sz);
-      waveDummy.updateMatrix();
-      wave.mesh.setMatrixAt(wave.index, waveDummy.matrix);
-      wave.mesh.instanceMatrix.needsUpdate = true;
+    if (this.sparkMesh) {
+      if (this.sparkMesh.visible !== anySparkNear) this.sparkMesh.visible = anySparkNear;
+      if (sparkDirty) this.sparkMesh.instanceMatrix.needsUpdate = true;
     }
 
     // Goblin banners.
@@ -3622,7 +3727,7 @@ export class World {
     // Totem eyes.
     for (let i = 0; i < this.totemEyes.length; i++) {
       const eye = this.totemEyes[i];
-      const material = eye.material as THREE.MeshStandardMaterial;
+      const material = eye.material as THREE.MeshLambertMaterial;
       material.emissiveIntensity = 1.25 + 0.7 * Math.sin(time * 4.5 + i * 1.7);
     }
 
@@ -3646,30 +3751,34 @@ export class World {
           nearestZone = zone;
         }
       }
-      this.fireflyPoints.visible = nearestZone.id !== 'quarry' && nearestZone.id !== 'summit' && nearestZone.id !== 'wilderness';
-      const attr = this.fireflyPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const array = attr.array as Float32Array;
-      const count = array.length / 3;
-      for (let i = 0; i < count; i++) {
-        const bx = this.fireflyBase[i * 3];
-        const by = this.fireflyBase[i * 3 + 1];
-        const bz = this.fireflyBase[i * 3 + 2];
-        array[i * 3] = bx + Math.sin(time * 0.55 + i * 1.7) * 0.9;
-        array[i * 3 + 1] = by + Math.sin(time * 0.9 + i * 2.3) * 0.42;
-        array[i * 3 + 2] = bz + Math.cos(time * 0.47 + i * 0.9) * 0.9;
+      const showFireflies = nearestSq <= ENTITY_SLEEP_SQ
+        && nearestZone.id !== 'quarry'
+        && nearestZone.id !== 'summit'
+        && nearestZone.id !== 'wilderness';
+      if (this.fireflyPoints.visible !== showFireflies) this.fireflyPoints.visible = showFireflies;
+      if (showFireflies) {
+        const attr = this.fireflyPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const array = attr.array as Float32Array;
+        const count = array.length / 3;
+        for (let i = 0; i < count; i++) {
+          const bx = this.fireflyBase[i * 3];
+          const by = this.fireflyBase[i * 3 + 1];
+          const bz = this.fireflyBase[i * 3 + 2];
+          array[i * 3] = bx + Math.sin(time * 0.55 + i * 1.7) * 0.9;
+          array[i * 3 + 1] = by + Math.sin(time * 0.9 + i * 2.3) * 0.42;
+          array[i * 3 + 2] = bz + Math.cos(time * 0.47 + i * 0.9) * 0.9;
+        }
+        attr.needsUpdate = true;
       }
-      attr.needsUpdate = true;
     }
 
-    // Pasture herd: instanced cows and chickens (hidden when far from the meadow).
-    this.herd.update(dt, time, options.playerPos.x, options.playerPos.z);
+    // Pasture herd movement and respawns run on the 150ms interval tick.
 
-    // Per-frame visuals: interpolate between 10Hz simulation states.
-    const sleepSq = ENEMY_SLEEP_DISTANCE * ENEMY_SLEEP_DISTANCE;
+    // Per-frame visuals for nearby entities.
     for (const enemy of this.enemies) {
       const ex = enemy.root.position.x - options.playerPos.x;
       const ez = enemy.root.position.z - options.playerPos.z;
-      if (ex * ex + ez * ez > sleepSq) {
+      if (ex * ex + ez * ez > ENTITY_SLEEP_SQ) {
         enemy.sleep();
         continue;
       }
@@ -3680,7 +3789,7 @@ export class World {
     for (const boss of this.bosses) {
       const bx = boss.root.position.x - options.playerPos.x;
       const bz = boss.root.position.z - options.playerPos.z;
-      if (bx * bx + bz * bz > sleepSq) {
+      if (bx * bx + bz * bz > ENTITY_SLEEP_SQ) {
         boss.sleep();
         continue;
       }
@@ -3691,6 +3800,10 @@ export class World {
   }
 
   dispose(): void {
+    if (this.simTimer !== 0) {
+      window.clearInterval(this.simTimer);
+      this.simTimer = 0;
+    }
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     this.root.traverse((object) => {

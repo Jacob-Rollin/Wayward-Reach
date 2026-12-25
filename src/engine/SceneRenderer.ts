@@ -23,20 +23,17 @@ export class SceneRenderer {
   readonly sun: THREE.DirectionalLight;
   rimLight!: THREE.DirectionalLight;
 
-  /** Never render below this many device pixels per CSS pixel, so the 3D view stays sharp. */
-  static readonly MIN_EFFECTIVE_PIXEL_RATIO = 1.5;
-
+  // Compatibility fields for existing QA hooks. Resolution never scales down
+  // at runtime: the canvas renders at the device pixel ratio (max 1.5x).
   lowPower = false;
   resolutionScale = 1;
   fpsGuardActive = false;
-  readonly pixelRatioCap = 1.25;
   readonly isMobile: boolean;
   basePixelRatio = 1;
   shadowTick = 1;
   perfStable = 0;
   perfClock = 0;
   perfFrames = 0;
-  lastResolutionAdjust = 0;
   private appliedPixelRatio = 0;
   private lastViewWidth = 0;
   private lastViewHeight = 0;
@@ -48,26 +45,40 @@ export class SceneRenderer {
     far: 95,
   };
 
-  /** Called once when adaptive resolution crosses into low-power mode. */
-  onLowPower?: () => void;
-
   constructor(canvas: HTMLCanvasElement) {
+    const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const hasTouch = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
+    const narrowTouch = hasTouch
+      && Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 768;
+    this.isMobile = uaMobile || narrowTouch;
+    const contextOptions: WebGLContextAttributes = {
+      alpha: false,
+      antialias: false,
+      stencil: false,
+      depth: true,
+      powerPreference: 'high-performance',
+    };
+    // Three.js always asks for an alpha context by default. Creating the WebGL2
+    // context here with alpha:false gives iOS Safari an opaque canvas for direct
+    // hardware scanout instead of compositing the whole framebuffer each frame.
+    const gl = canvas.getContext('webgl2', contextOptions) ?? canvas.getContext('webgl', contextOptions);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      // Keep MSAA on so flat-shaded edges stay crisp, like the first build.
-      antialias: true,
+      ...(gl ? { context: gl } : {}),
+      antialias: false,
+      alpha: false,
+      stencil: false,
+      depth: true,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
-      || (navigator.maxTouchPoints > 1 && Math.min(window.screen.width, window.screen.height) < 900);
-    // Mobile devices skip shadow maps entirely: one directional sun only.
-    this.renderer.shadowMap.enabled = !this.isMobile;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Real-time shadow maps are off everywhere. The world uses cheap flat
+    // dark blob contact shadows under characters, trees and rocks instead.
+    this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = false;
 
     this.scene = new THREE.Scene();
     // Horizon fog matches the sky colour and ends at camera.far (95), so
@@ -88,7 +99,7 @@ export class SceneRenderer {
     const sun = new THREE.DirectionalLight(0xffd7a0, 2.82);
     sun.position.set(23, 35, 17);
     sun.target.position.set(0, 0, 86);
-    sun.castShadow = !this.isMobile;
+    sun.castShadow = false;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.left = -30;
     sun.shadow.camera.right = 30;
@@ -112,21 +123,17 @@ export class SceneRenderer {
   }
 
   /**
-   * Caps the drawing buffer at 1.25x device pixels. This sharpens nothing on
-   * high-DPI phones but cuts the pixel count dramatically, and the ratio never
-   * changes at runtime, so the canvas never flashes from a resize.
+   * Mobile touch screens use 1:1 pixels to cut GPUs fill work by over half.
+   * Other screens cap at 1.5x. The ratio never changes at runtime.
    */
   applyPixelRatio(): void {
-    const ratio = Math.min(window.devicePixelRatio || 1, this.pixelRatioCap);
+    const mobileTouch = (this.isMobile || (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window)
+      && window.innerWidth < 768;
+    const ratio = mobileTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.basePixelRatio = ratio;
     if (Math.abs(ratio - this.appliedPixelRatio) < 0.001) return;
     this.appliedPixelRatio = ratio;
     this.renderer.setPixelRatio(ratio);
-  }
-
-  /** Fixed pixel ratio: adaptive scaling keeps the canvas size stable. */
-  private get resolutionFloor(): number {
-    return 1;
   }
 
   resize(width: number, height: number): void {
@@ -139,50 +146,6 @@ export class SceneRenderer {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-  }
-
-  /**
-   * Lowers render resolution a little when a device cannot hold a smooth frame
-   * rate. The scale never drops below what keeps the picture sharp.
-   * Resolution only steps down, with a cooldown, so it cannot oscillate and
-   * resize the canvas (which shows as a screen flash on phones).
-   */
-  trackPerformance(active: boolean): void {
-    if (document.hidden || !active) {
-      this.perfClock = 0;
-      this.perfFrames = 0;
-      this.perfStable = 0;
-      return;
-    }
-    const now = performance.now();
-    if (this.perfClock === 0) this.perfClock = now;
-    this.perfFrames += 1;
-    const elapsed = (now - this.perfClock) / 1000;
-    // Use a longer window so one heavy frame (chunk load, grass build) does not
-    // trigger a resize.
-    if (elapsed < 1.0) return;
-    const fps = this.perfFrames / elapsed;
-    this.perfClock = now;
-    this.perfFrames = 0;
-    if (fps < 40) this.perfStable += 1;
-    else this.perfStable = 0;
-    if (this.perfStable < 2) return;
-    if (now - this.lastResolutionAdjust < 3000) return;
-    const floor = this.resolutionFloor;
-    if (!this.fpsGuardActive) this.fpsGuardActive = true;
-    if (this.resolutionScale > floor + 0.001) {
-      this.resolutionScale = Math.max(floor, this.resolutionScale - 0.1);
-      this.perfStable = 0;
-      this.lastResolutionAdjust = now;
-      this.applyPixelRatio();
-    } else if (!this.lowPower && fps < 26) {
-      // Only on very weak GPUs: keep the same lit look, just refresh the sun
-      // shadow less often.
-      this.lowPower = true;
-      this.perfStable = 0;
-      this.lastResolutionAdjust = now;
-      this.onLowPower?.();
-    }
   }
 
   /** True when the renderer owns the sky/fog colours (playing), false for the menu turntable. */
@@ -213,14 +176,6 @@ export class SceneRenderer {
       fog.color.lerp(this.envTarget.fog, k);
       fog.near += (this.envTarget.near - fog.near) * k;
       fog.far += (this.envTarget.far - fog.far) * k;
-    }
-    if (this.renderer.shadowMap.enabled) {
-      const shadowEvery = this.lowPower ? 8 : 2;
-      this.shadowTick += 1;
-      if (this.shadowTick >= shadowEvery) {
-        this.shadowTick = 0;
-        this.renderer.shadowMap.needsUpdate = true;
-      }
     }
     this.renderer.render(this.scene, this.camera);
   }

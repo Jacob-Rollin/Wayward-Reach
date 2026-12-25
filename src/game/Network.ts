@@ -1,4 +1,3 @@
-import { joinRoom } from 'trystero';
 import type { MessageAction, Room } from 'trystero';
 import type { AnimState, NetPlayerState, PlayerProfile, RosterPlayer } from './types';
 import { sanitizeChatText } from './simulation/chat';
@@ -138,6 +137,9 @@ export class Network {
 
     let room: Room;
     try {
+      // Load trystero only for online play so Guest/Offline mode starts zero
+      // WebRTC rooms, relays or background timers.
+      const { joinRoom } = await import('trystero');
       room = joinRoom(
         {
           appId: APP_ID,

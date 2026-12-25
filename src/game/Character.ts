@@ -20,47 +20,54 @@ import { SlashTrail } from './SlashTrail';
 import { clamp, easeInOutCubic, easeOutCubic, lerp, TAU } from './math';
 import { makeBlobShadow } from '../engine/ContactShadow';
 import { CONTACT_SHADOW_Y } from '../world/groundLayers';
+import { lowPolyGeometry } from '../engine/lowPoly';
 import type { AnimState } from './types';
 
-export type MaterialOptions = THREE.MeshStandardMaterialParameters;
+/** Lower-body movement states. Movement runs independently from actions. */
+export const MOVE_STATE = {
+  IDLE: 'idle',
+  RUNNING: 'running',
+} as const;
+export type MoveState = (typeof MOVE_STATE)[keyof typeof MOVE_STATE];
 
-export function gameMaterial(color: number, options: MaterialOptions = {}): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+/** Upper-body action states. Each runs its own timer without stopping movement. */
+export const ACTION_STATE = {
+  NONE: 'none',
+  ATTACKING: 'attacking',
+  BLOCKING: 'blocking',
+  INTERACTING: 'interacting',
+} as const;
+export type ActionState = (typeof ACTION_STATE)[keyof typeof ACTION_STATE];
+
+export type MaterialOptions = THREE.MeshLambertMaterialParameters & {
+  roughness?: number;
+  metalness?: number;
+  bumpMap?: THREE.Texture;
+  bumpScale?: number;
+  envMapIntensity?: number;
+};
+
+export function gameMaterial(color: number, options: MaterialOptions = {}): THREE.MeshLambertMaterial {
+  // Strip PBR-only options so the lightweight Lambert shader never emits
+  // unsupported-property warnings or pays for per-pixel PBR lighting.
+  const {
+    roughness: _roughness,
+    metalness: _metalness,
+    bumpMap: _bumpMap,
+    bumpScale: _bumpScale,
+    envMapIntensity: _envMapIntensity,
+    ...lambert
+  } = options;
+  void _roughness;
+  void _metalness;
+  void _bumpMap;
+  void _bumpScale;
+  void _envMapIntensity;
+  return new THREE.MeshLambertMaterial({
     color,
-    roughness: 0.84,
-    metalness: 0.0,
     flatShading: true,
-    ...options,
+    ...lambert,
   });
-}
-
-const RIM_PATCHED = new WeakSet<THREE.Material>();
-
-/**
- * Adds a subtle view-space Fresnel rim glow to a standard material. Cheap on
- * mobile (a few ALU ops in the fragment shader) and shared per material.
- */
-export function applyRimLighting(material: THREE.MeshStandardMaterial, color = 0xa9dcff, strength = 0.2): void {
-  if (RIM_PATCHED.has(material) || material.transparent) return;
-  RIM_PATCHED.add(material);
-  const rimColor = new THREE.Color(color);
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uRimColor = { value: rimColor };
-    shader.uniforms.uRimStrength = { value: strength };
-    shader.fragmentShader =
-      'uniform vec3 uRimColor;\nuniform float uRimStrength;\n' +
-      shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `{
-          vec3 rimViewDir = normalize(vViewPosition);
-          float rimFresnel = pow(1.0 - clamp(abs(dot(normalize(normal), rimViewDir)), 0.0, 1.0), 2.4);
-          outgoingLight += uRimColor * rimFresnel * uRimStrength;
-        }
-        #include <opaque_fragment>`,
-      );
-  };
-  material.customProgramCacheKey = () => 'wayward-reach-rim-v1';
-  material.needsUpdate = true;
 }
 
 export function shadowMesh(
@@ -71,9 +78,9 @@ export function shadowMesh(
   y = 0,
   z = 0,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh(lowPolyGeometry(geometry), material);
   mesh.position.set(x, y, z);
-  mesh.castShadow = true;
+  mesh.castShadow = false;
   mesh.receiveShadow = false;
   parent.add(mesh);
   return mesh;
@@ -158,42 +165,50 @@ export class PlayerCharacter {
   bowKind: BowKind = 'none';
   shieldTier: ShieldTier = 'none';
   guarding = false;
-  private bladeMat!: THREE.MeshStandardMaterial;
-  private bladeEdgeMat!: THREE.MeshStandardMaterial;
-  private swordGuardMat!: THREE.MeshStandardMaterial;
-  private bowMat!: THREE.MeshStandardMaterial;
-  private bowStringMat!: THREE.MeshStandardMaterial;
-  private shieldFaceMat!: THREE.MeshStandardMaterial;
-  private shieldRimMat!: THREE.MeshStandardMaterial;
-  private skinMat!: THREE.MeshStandardMaterial;
-  private hairMat!: THREE.MeshStandardMaterial;
-  private tunicMat!: THREE.MeshStandardMaterial;
-  private tunicDarkMat!: THREE.MeshStandardMaterial;
-  private accentMat!: THREE.MeshStandardMaterial;
-  private pantsMat!: THREE.MeshStandardMaterial;
-  private cloakMat!: THREE.MeshStandardMaterial;
-  private darkMat!: THREE.MeshStandardMaterial;
+  private bladeMat!: THREE.MeshLambertMaterial;
+  private bladeEdgeMat!: THREE.MeshLambertMaterial;
+  private swordGuardMat!: THREE.MeshLambertMaterial;
+  private bowMat!: THREE.MeshLambertMaterial;
+  private bowStringMat!: THREE.MeshLambertMaterial;
+  private shieldFaceMat!: THREE.MeshLambertMaterial;
+  private shieldRimMat!: THREE.MeshLambertMaterial;
+  private skinMat!: THREE.MeshLambertMaterial;
+  private hairMat!: THREE.MeshLambertMaterial;
+  private tunicMat!: THREE.MeshLambertMaterial;
+  private tunicDarkMat!: THREE.MeshLambertMaterial;
+  private accentMat!: THREE.MeshLambertMaterial;
+  private pantsMat!: THREE.MeshLambertMaterial;
+  private cloakMat!: THREE.MeshLambertMaterial;
+  private darkMat!: THREE.MeshLambertMaterial;
   private baseCloakColor = 0x1d4b43;
   private hairStyles: THREE.Group[] = [];
   private readonly skinRanges: Array<{ mesh: THREE.Mesh; color: THREE.Color; start: number; count: number }> = [];
   private appearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
   private appearanceKey = '';
   private helmetGroup = new THREE.Group();
-  private helmetMat!: THREE.MeshStandardMaterial;
+  private helmetMat!: THREE.MeshLambertMaterial;
   private bodyArmor = new THREE.Group();
-  private bodyArmorMat!: THREE.MeshStandardMaterial;
-  private bodyArmorTrimMat!: THREE.MeshStandardMaterial;
+  private bodyArmorMat!: THREE.MeshLambertMaterial;
+  private bodyArmorTrimMat!: THREE.MeshLambertMaterial;
   private legArmorL = new THREE.Group();
   private legArmorR = new THREE.Group();
-  private legArmorMat!: THREE.MeshStandardMaterial;
+  private legArmorMat!: THREE.MeshLambertMaterial;
   private shieldStyleTier: ShieldTier = 'none';
 
+  /** Lower-body locomotion state, driven by movement input every frame. */
+  moveState: MoveState = MOVE_STATE.IDLE;
+  /** Upper-body action state, driven by independent action timers. */
+  actionState: ActionState = ACTION_STATE.NONE;
   locomotion: 'idle' | 'run' = 'idle';
-  isAttacking = false;
   attackClock = 0;
   readonly attackDuration = 0.52;
   readonly hitTime = 0.25;
   downed = false;
+  private swing: 'attacking' | 'interacting' | null = null;
+
+  get isAttacking(): boolean {
+    return this.swing !== null;
+  }
 
   readonly trail: SlashTrail;
 
@@ -532,18 +547,6 @@ export class PlayerCharacter {
     this.shield.visible = false;
     this.resetPose();
     this.mergeRigidSkins();
-    // Subtle cool rim light on the hero and every co-op avatar.
-    this.root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const material = object.material;
-      const apply = (mat: THREE.Material): void => {
-        if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-          applyRimLighting(mat as THREE.MeshStandardMaterial, 0xa9dcff, 0.22);
-        }
-      };
-      if (Array.isArray(material)) material.forEach(apply);
-      else apply(material);
-    });
     // Blob contact shadow is added after skin merging so it stays unlit and
     // costs one tiny transparent quad instead of a shadow-map pass.
     this.root.add(makeBlobShadow(1.32, CONTACT_SHADOW_Y / 0.94));
@@ -592,8 +595,8 @@ export class PlayerCharacter {
       this.helmetMat.color.setHex(color);
       const tier = gearTierOf(gear.head);
       const metal = tier !== null;
-      this.helmetMat.metalness = metal ? 0.55 : 0.05;
-      this.helmetMat.roughness = metal ? 0.42 : 0.86;
+      this.helmetMat.emissive.setHex(metal ? 0x10161c : 0x000000);
+      this.helmetMat.emissiveIntensity = metal ? 0.25 : 0;
       const sc = tier === 'mithril' ? 1.13 : tier === 'steel' ? 1.07 : tier === 'iron' ? 1.02 : 0.97;
       this.helmetGroup.scale.setScalar(sc);
     } else {
@@ -605,8 +608,7 @@ export class PlayerCharacter {
       const color = gearColor(gear.body);
       this.bodyArmorMat.color.setHex(color);
       const hide = isHideGear(gear.body);
-      this.bodyArmorMat.metalness = hide ? 0.02 : 0.52;
-      this.bodyArmorMat.roughness = hide ? 0.86 : 0.42;
+
       this.bodyArmorTrimMat.color.setHex(hide ? 0x4a3624 : 0xe9c66a);
       this.bodyArmorMat.emissive.setHex(gear.body.startsWith('mithril') ? 0x0d3d3d : 0x000000);
     } else {
@@ -617,8 +619,7 @@ export class PlayerCharacter {
       const color = gearColor(gear.legs);
       this.legArmorMat.color.setHex(color);
       const hide = isHideGear(gear.legs);
-      this.legArmorMat.metalness = hide ? 0.02 : 0.52;
-      this.legArmorMat.roughness = hide ? 0.86 : 0.42;
+
       this.legArmorMat.emissive.setHex(gear.legs.startsWith('mithril') ? 0x0d3d3d : 0x000000);
       this.legArmorL.visible = true;
       this.legArmorR.visible = true;
@@ -672,7 +673,7 @@ export class PlayerCharacter {
       this.cloakMat,
       this.hairMat,
     ]);
-    const skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04, flatShading: true });
+    const skinMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     const color = new THREE.Color();
     const groups: THREE.Object3D[] = [];
     this.root.traverse((object) => {
@@ -684,7 +685,7 @@ export class PlayerCharacter {
         if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh) continue;
         if (Array.isArray(child.material)) continue;
         if (dynamic.has(child.material)) continue;
-        if (!(child.material as THREE.MeshStandardMaterial).color) continue;
+        if (!(child.material as THREE.MeshLambertMaterial).color) continue;
         meshes.push(child);
       }
       if (meshes.length > 0) {
@@ -692,7 +693,7 @@ export class PlayerCharacter {
         const ranges: Array<{ color: THREE.Color; start: number; count: number }> = [];
         let start = 0;
         for (const mesh of meshes) {
-          const mat = mesh.material as THREE.MeshStandardMaterial;
+          const mat = mesh.material as THREE.MeshLambertMaterial;
           color.copy(mat.color);
           const source = mesh.geometry;
           const geometry = source.index ? source.toNonIndexed() : source.clone();
@@ -824,6 +825,7 @@ export class PlayerCharacter {
 
   setGuarding(active: boolean): void {
     this.guarding = active;
+    this.syncActionState();
   }
 
   /** Changes the sword's colour and size to match the equipped tier. */
@@ -842,27 +844,49 @@ export class PlayerCharacter {
 
   setLocomotion(anim: 'idle' | 'run'): void {
     this.locomotion = anim;
+    this.moveState = anim === 'run' ? MOVE_STATE.RUNNING : MOVE_STATE.IDLE;
   }
 
   get animationState(): AnimState {
     return this.isAttacking ? 'attack' : this.locomotion;
   }
 
+  /** Swing/interaction takes priority over block; otherwise block shows while guarded. */
+  private syncActionState(): void {
+    if (this.swing === 'attacking') this.actionState = ACTION_STATE.ATTACKING;
+    else if (this.swing === 'interacting') this.actionState = ACTION_STATE.INTERACTING;
+    else if (this.guarding) this.actionState = ACTION_STATE.BLOCKING;
+    else this.actionState = ACTION_STATE.NONE;
+  }
+
   setDowned(value: boolean): void {
     this.downed = value;
     if (value) {
-      this.isAttacking = false;
+      this.swing = null;
+      this.guarding = false;
       this.trailEnabled = false;
       this.trail.clear();
+      this.syncActionState();
     }
   }
 
-  attack(withTrail = true): void {
+  /** Starts an upper-body swing. Pass 'interacting' for gather animations. */
+  attack(withTrail = true, action: 'attacking' | 'interacting' = 'attacking'): void {
     if (this.downed) return;
-    this.isAttacking = true;
+    this.swing = action;
     this.attackClock = 0;
     this.trailEnabled = withTrail;
     this.trail.clear();
+    this.syncActionState();
+  }
+
+  /** Clears any swing/interaction timer without touching movement. */
+  cancelAction(): void {
+    this.swing = null;
+    this.attackClock = 0;
+    this.trailEnabled = false;
+    this.trail.clear();
+    this.syncActionState();
   }
 
   private resetPose(): void {
@@ -882,15 +906,21 @@ export class PlayerCharacter {
     this.time += dt;
     const step = Math.min(dt, 0.05);
 
-    if (this.isAttacking) {
+    // Lower body always follows movement, including during attack, block and interact.
+    this.poseLocomotion(step, planarSpeed, maxSpeed);
+
+    // Upper-body action layer runs on its own timer and never stops locomotion.
+    if (this.swing) {
       this.attackClock += step;
       const t = clamp(this.attackClock / this.attackDuration, 0, 1);
       this.poseAttack(t);
       if (this.attackClock >= this.attackDuration) {
-        this.isAttacking = false;
+        this.swing = null;
+        this.syncActionState();
+        if (this.guarding) this.poseGuard();
       }
-    } else {
-      this.poseLocomotion(step, planarSpeed, maxSpeed);
+    } else if (this.guarding) {
+      this.poseGuard();
     }
 
     const targetDown = this.downed ? 1 : 0;
@@ -906,9 +936,10 @@ export class PlayerCharacter {
 
   private poseLocomotion(dt: number, planarSpeed: number, maxSpeed: number): void {
     const speedRatio = clamp(planarSpeed / maxSpeed, 0, 1);
-    const stride = this.locomotion === 'run' ? speedRatio : 0;
+    const running = this.moveState === MOVE_STATE.RUNNING;
+    const stride = running ? speedRatio : 0;
 
-    if (this.locomotion === 'run') {
+    if (running) {
       this.runPhase += dt * (4.8 + speedRatio * 8.2);
     } else {
       // Keep the phase moving gently so restarting a run blends cleanly.
@@ -952,20 +983,19 @@ export class PlayerCharacter {
       0.14 - Math.sin(idleT * 1.3 + 0.5) * 0.045,
     );
 
-          this.cloak.rotation.set(
+    this.cloak.rotation.set(
       0.08 + stride * (0.24 + Math.abs(sp) * 0.07) + breathe * 0.02 * idleWeight,
       0,
       sp * 0.035 * stride,
     );
+  }
 
-    if (this.guarding) {
-      this.armL.rotation.set(-1.22, -0.12, 0.3);
-      this.armR.rotation.set(-0.72, 0.12, -0.22);
-      this.sword.rotation.set(0.72, 0, 0.42);
-      this.torso.rotation.x = 0.09;
-      this.legL.rotation.set(-0.16, 0, -0.05);
-      this.legR.rotation.set(0.14, 0, 0.05);
-    }
+  /** Upper-body guard stance only; the legs keep their locomotion cycle. */
+  private poseGuard(): void {
+    this.armL.rotation.set(-1.22, -0.12, 0.3);
+    this.armR.rotation.set(-0.72, 0.12, -0.22);
+    this.sword.rotation.set(0.72, 0, 0.42);
+    this.torso.rotation.x = 0.09;
   }
 
   private poseAttack(t: number): void {
@@ -977,20 +1007,14 @@ export class PlayerCharacter {
     const swing = (wind * (1 - slash) - slash) * (1 - recover);
     const raised = wind * (1 - recover);
 
-    this.rig.position.set(0, -0.045 * raised, 0.02 * swing);
-    this.rig.rotation.set(0.015 + 0.115 * raised, 0, 0);
-
+    // Upper-body slash only: rig bobbing and leg cycle stay on the locomotion layer.
     this.torso.position.y = 0.84;
-    this.torso.scale.set(1, 1, 1);
     this.torso.rotation.set(0.03 + 0.085 * raised, -0.5 * swing, -0.025 * raised);
     this.head.rotation.set(-0.02 - 0.06 * raised, 0.36 * swing, 0);
 
     this.armR.rotation.set(lerp(-0.38, -1.3, raised), -1.08 * swing, lerp(-0.12, -0.26, raised));
     this.sword.rotation.set(lerp(1.12, 1.28, raised), 0, lerp(0.14, 0.06, raised));
     this.armL.rotation.set(0.06 - 0.2 * raised - 0.24 * swing, 0, 0.12 + 0.4 * raised);
-
-    this.legL.rotation.set(-0.27 * raised, 0, -0.03 - 0.08 * raised);
-    this.legR.rotation.set(0.22 * raised, 0, 0.03 + 0.08 * raised);
 
     this.cloak.rotation.set(0.08 + 0.38 * raised + 0.1 * Math.max(0, -swing), 0, -0.06 * swing);
 

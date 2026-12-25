@@ -38,15 +38,22 @@ function addSparkSource(
       fog: false,
     });
   }
-  const mesh = new THREE.InstancedMesh(sparkGeometry, sparkMaterial, count);
-  mesh.name = 'FireSparks';
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 6;
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < count; i++) mesh.setMatrixAt(i, zero);
-  mesh.instanceMatrix.needsUpdate = true;
-  world.globalProps.add(mesh);
-  world.sparkSources.push({ mesh, originX, originY, originZ, count, seed, spread, height, speed });
+  const SPARK_CAPACITY = 64;
+  if (!world.sparkMesh) {
+    const mesh = new THREE.InstancedMesh(sparkGeometry, sparkMaterial, SPARK_CAPACITY);
+    mesh.name = 'FireSparks';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 6;
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < SPARK_CAPACITY; i++) mesh.setMatrixAt(i, zero);
+    mesh.instanceMatrix.needsUpdate = true;
+    world.globalProps.add(mesh);
+    world.sparkMesh = mesh;
+    world.sparkOffset = 0;
+  }
+  const offset = world.sparkOffset;
+  world.sparkOffset += count;
+  world.sparkSources.push({ mesh: world.sparkMesh, offset, active: false, originX, originY, originZ, count, seed, spread, height, speed });
 }
 
 /** Stacked split firewood logs with pale cut ends, built from the wood texture. */
@@ -231,14 +238,14 @@ export function buildCampfire(this: WorldBuilderThis): void {
     stone.scale.set(1.0 + (i % 3) * 0.1, 0.78 + (i % 2) * 0.14, 1.12);
     stone.rotation.set(0.2 * i, a * 1.4, 0.13 * i);
   }
-  const ash = new THREE.Mesh(new THREE.CircleGeometry(0.92, 14), new THREE.MeshStandardMaterial({ color: 0x2c2725, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -5 }));
+  const ash = new THREE.Mesh(new THREE.CircleGeometry(0.92, 14), new THREE.MeshLambertMaterial({ color: 0x2c2725, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -5 }));
   ash.rotation.x = -Math.PI / 2;
   ash.position.y = ROAD_Y + 0.006;
   ash.receiveShadow = true;
   group.add(ash);
   const emberBed = new THREE.Mesh(
     new THREE.CircleGeometry(0.68, 11),
-    new THREE.MeshStandardMaterial({ color: 0xff7d2e, emissive: 0xff4b12, emissiveIntensity: 0.85, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 }),
+    new THREE.MeshLambertMaterial({ color: 0xff7d2e, emissive: 0xff4b12, emissiveIntensity: 0.85, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 }),
   );
   emberBed.rotation.x = -Math.PI / 2;
   emberBed.position.y = ROAD_Y + 0.012;
@@ -534,7 +541,7 @@ export function buildHearthProp(this: WorldBuilderThis): void {
     stone.scale.set(1.0 + (i % 3) * 0.12, 0.72 + (i % 2) * 0.12, 1.08);
     stone.rotation.y = a * 1.6;
   }
-  const ash = new THREE.Mesh(new THREE.CircleGeometry(0.76, 12), new THREE.MeshStandardMaterial({ color: 0x2b2622, roughness: 1 }));
+  const ash = new THREE.Mesh(new THREE.CircleGeometry(0.76, 12), new THREE.MeshLambertMaterial({ color: 0x2b2622 }));
   ash.rotation.x = -Math.PI / 2;
   ash.position.y = 0.06;
   group.add(ash);

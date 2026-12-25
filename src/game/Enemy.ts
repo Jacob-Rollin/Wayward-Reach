@@ -22,7 +22,7 @@ import {
 export type EnemyAnimState = 'idle' | 'walk' | 'chase' | 'attack' | 'hit' | 'dead';
 
 interface FlashEntry {
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshLambertMaterial;
   emissive: number;
   intensity: number;
 }
@@ -167,7 +167,7 @@ export class Enemy {
     this.root.add(this.warnRing);
   }
 
-  private reg(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  private reg(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
     this.flashMats.push({
       material,
       emissive: material.emissive.getHex(),

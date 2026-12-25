@@ -65,10 +65,8 @@ export function buildWildernessBorder(this: WorldBuilderThis): void {
     }
   }
   const texture = this.makeWildernessBannerTexture();
-  const bannerMat = new THREE.MeshStandardMaterial({
+  const bannerMat = new THREE.MeshLambertMaterial({
     map: texture,
-    roughness: 0.82,
-    metalness: 0.0,
     side: THREE.DoubleSide,
     emissive: 0x330808,
     emissiveIntensity: 0.4,

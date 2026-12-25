@@ -114,15 +114,13 @@ export class SparkPool {
 
 /** Pre-allocated arrow pool: one merged vertex-coloured mesh per arrow (1 draw call per shot). */
 export class ArrowPool {
-  readonly material: THREE.MeshStandardMaterial;
+  readonly material: THREE.MeshLambertMaterial;
   readonly shots: RangedShot[] = [];
   private cursor = 0;
 
   constructor(scene: THREE.Scene, size = 4) {
-    this.material = new THREE.MeshStandardMaterial({
+    this.material = new THREE.MeshLambertMaterial({
       vertexColors: true,
-      roughness: 0.5,
-      metalness: 0.15,
       emissive: 0x6b4218,
       emissiveIntensity: 0.8,
     });

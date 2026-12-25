@@ -43,14 +43,17 @@ body {
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  /* iOS Safari: no pinch-zoom, double-tap zoom or rubber-band scroll over the game. */
+  touch-action: none;
   overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body {
   position: fixed;
   inset: 0;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
 [hidden] {
@@ -116,6 +119,9 @@ kbd {
   display: block;
   z-index: 0;
   touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
   outline: none;
 }
 
@@ -236,8 +242,6 @@ body.hurt #hurt-vignette {
   background: rgba(19, 33, 27, 0.74);
   border: 1px solid var(--line-strong);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 18px rgba(0, 0, 0, 0.2);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
 }
 
 .btn-secondary:hover {
@@ -517,8 +521,6 @@ body.hurt #hurt-vignette {
   border-radius: 14px;
   background: rgba(11, 20, 16, 0.62);
   border: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   transition: border-color 0.16s ease, background 0.16s ease;
 }
 
@@ -586,8 +588,6 @@ body.hurt #hurt-vignette {
   letter-spacing: 0.3em;
   text-align: center;
   text-transform: uppercase;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   transition: border-color 0.16s ease, background 0.16s ease;
 }
 
@@ -695,8 +695,6 @@ body.hurt #hurt-vignette {
   justify-content: center;
   padding: 24px 16px;
   background: radial-gradient(ellipse at 50% 42%, rgba(8, 15, 12, 0.52), rgba(5, 10, 8, 0.84));
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
 }
 
 .lobby-card {
@@ -985,8 +983,6 @@ body[data-screen='game'] #hud {
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
 }
 
 .hero-card {
@@ -1165,8 +1161,6 @@ body[data-screen='game'] #hud {
   color: var(--ink);
   font-size: 12px;
   font-weight: 600;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: border-color 0.16s ease, transform 0.16s ease;
 }
@@ -1213,8 +1207,6 @@ body[data-screen='game'] #hud {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
 }
 
 .status-dot {
@@ -1248,8 +1240,6 @@ body[data-screen='game'] #hud {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
 }
 
@@ -1338,8 +1328,6 @@ body[data-screen='game'] #hud {
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   transition: opacity 0.4s ease;
 }
 
@@ -1442,8 +1430,6 @@ body.ui-paused .interaction-prompt {
   line-height: 1.2;
   white-space: nowrap;
   pointer-events: none;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   animation: promptIn 0.22s ease;
   will-change: left, top;
 }
@@ -1568,8 +1554,6 @@ body.is-touch .interaction-prompt {
   line-height: 1.2;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
   will-change: left, top;
 }
 
@@ -1667,10 +1651,23 @@ body.is-touch .interaction-prompt {
   inset: 0;
   z-index: 7;
   pointer-events: none;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 body.is-touch[data-screen='game'] .touch-controls {
   display: block;
+}
+
+/* Every child of the touch overlay opts out of browser pan, zoom, text
+   selection and callouts, including the SVG icons inside the buttons. */
+#touch-controls,
+#touch-controls * {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .joystick {
@@ -1681,6 +1678,10 @@ body.is-touch[data-screen='game'] .touch-controls {
   height: 138px;
   pointer-events: auto;
   touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .joystick-base {
@@ -1690,8 +1691,6 @@ body.is-touch[data-screen='game'] .touch-controls {
   background: radial-gradient(circle at 40% 32%, rgba(37, 61, 50, 0.52), rgba(8, 16, 13, 0.62));
   border: 1.5px solid rgba(255, 231, 192, 0.26);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32), inset 0 0 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
 }
 
 .joystick-ticks i {
@@ -1753,11 +1752,14 @@ body.is-touch[data-screen='game'] .touch-controls {
   align-items: flex-end;
   gap: 13px;
   pointer-events: none;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .touch-btn {
   pointer-events: auto;
   touch-action: none;
+  overscroll-behavior: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1767,8 +1769,6 @@ body.is-touch[data-screen='game'] .touch-controls {
   color: var(--ink);
   user-select: none;
   -webkit-user-select: none;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   transition: transform 0.08s ease, filter 0.08s ease;
   -webkit-touch-callout: none;
 }
@@ -2706,8 +2706,6 @@ body.is-touch .toast {
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
@@ -2765,8 +2763,6 @@ body.is-touch .toast {
   border-top-color: rgba(255, 213, 144, 0.48);
   border-bottom-color: rgba(255, 213, 144, 0.48);
   border-radius: 12px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32);
   opacity: 0;
   will-change: opacity, transform;
@@ -2839,8 +2835,6 @@ body.is-touch .toast {
   border: 1px solid rgba(255, 120, 96, 0.4);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
   pointer-events: none;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
 }
 
 body.is-touch .boss-bar {
@@ -3594,6 +3588,35 @@ body.boss-active .zone-banner {
   font-size: 10.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+}
+
+.perf-pill {
+  position: absolute;
+  top: var(--safe-top);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(10, 20, 16, 0.84);
+  border: 1px solid var(--line);
+  color: var(--gold-bright, #f3b95f);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+
+@media (max-width: 767px) {
+  .perf-pill {
+    top: calc(var(--safe-top) + 58px);
+    font-size: 10px;
+    padding: 4px 8px;
+  }
 }
 
 .location-wrap {
@@ -4899,8 +4922,6 @@ body.pvp-active .boss-bar {
   border-radius: 18px;
   background: rgba(11, 22, 17, 0.62);
   border: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5229,8 +5250,6 @@ body.pvp-active .boss-bar {
   text-transform: uppercase;
   white-space: nowrap;
   pointer-events: none;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
 }
 
 .stage-hint svg {
@@ -5582,8 +5601,6 @@ body.pvp-active .boss-bar {
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   background: rgba(4, 10, 8, 0.82);
-  backdrop-filter: blur(7px);
-  -webkit-backdrop-filter: blur(7px);
   pointer-events: auto;
   animation: worldMapFade 0.18s ease;
 }
@@ -6128,8 +6145,6 @@ body[data-screen='landing'] #scene-shade {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 .landing-creator .creator-grid {
@@ -6692,8 +6707,6 @@ button.hero-card:focus-visible {
   place-items: center;
   padding: 16px;
   background: rgba(4, 9, 7, 0.56);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
   pointer-events: auto;
 }
 
@@ -7045,8 +7058,6 @@ button.hero-card:focus-visible {
   border: 1px solid var(--line-strong);
   background: var(--panel-strong);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
 }
 
 .auth-tabs {
@@ -7216,4 +7227,53 @@ button.hero-card:focus-visible {
     font-size: 16px;
     padding: 8px 10px;
   }
+}
+
+/* ==========================================================================
+   Solid HUD surfaces over the WebGL canvas
+   No backdrop blur filters: iOS Safari would reprocess the whole framebuffer each tick.
+   ========================================================================== */
+.btn-secondary,
+.callsign-input,
+.code-input,
+.hud-panel,
+.room-chip,
+.net-status,
+.touch-toggle,
+.control-hint,
+.interaction-prompt,
+.remote-tag,
+.joystick-base,
+.hud-pill,
+.perf-pill,
+.zone-banner,
+.boss-bar,
+.creator-panel:not(.landing-creator),
+.stage-hint,
+.auth-panel,
+.touch-interact,
+.touch-btn:not(.touch-attack) {
+  background: rgba(18, 26, 22, 0.9);
+}
+
+.hud-pill[aria-pressed="true"] {
+  background: rgba(18, 26, 22, 0.9);
+}
+
+.lobby-screen,
+.worldmap-overlay,
+.quickchat-overlay {
+  background: rgba(18, 26, 22, 0.9);
+}
+
+/* Creator center stage stays fully transparent so the 3D hero shows through. */
+.landing-creator,
+.landing-creator .creator-grid,
+.landing-creator .character-stage {
+  background: transparent;
+}
+
+.landing-creator .creator-grid {
+  border-color: transparent;
+  box-shadow: none;
 }

@@ -152,7 +152,19 @@ export function randomizeName(): void {
 // the value, X picks a random name.
 const creatorPadPrev = { left: false, right: false, up: false, down: false, x: false };
 
+let creatorPadRaf = 0;
+
+function scheduleCreatorGamepad(): void {
+  if (creatorPadRaf !== 0) return;
+  creatorPadRaf = window.requestAnimationFrame(pollCreatorGamepad);
+}
+
+export function startCreatorGamepadPoll(): void {
+  scheduleCreatorGamepad();
+}
+
 export function pollCreatorGamepad(): void {
+  creatorPadRaf = 0;
   const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
   let pad: Gamepad | null = null;
   for (const candidate of pads) {
@@ -168,7 +180,7 @@ export function pollCreatorGamepad(): void {
     creatorPadPrev.up = false;
     creatorPadPrev.down = false;
     creatorPadPrev.x = false;
-    requestAnimationFrame(pollCreatorGamepad);
+    scheduleCreatorGamepad();
     return;
   }
   const rows = Array.from(panel.querySelectorAll<HTMLElement>('.creator-row'));
@@ -208,7 +220,7 @@ export function pollCreatorGamepad(): void {
   creatorPadPrev.up = up;
   creatorPadPrev.down = down;
   creatorPadPrev.x = x;
-  requestAnimationFrame(pollCreatorGamepad);
+  scheduleCreatorGamepad();
 }
 
 export function syncPreviewAnchor(): void {

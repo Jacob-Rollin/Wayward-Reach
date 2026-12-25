@@ -11,7 +11,7 @@ import { appState } from './state';
 
 /** World units visible from the centre of the radar to its inner rim. */
 export const LOCAL_RADAR_RADIUS = 34;
-const MINIMAP_FRAME_MS = 125;
+const MINIMAP_TIMER_MS = 250;
 
 let minimapEnabled = true;
 try {
@@ -22,7 +22,7 @@ try {
 let minimapLastDraw = 0;
 let minimapDrawCount = 0;
 
-/** Zoomed-in local radar: 34-unit radius, rotated to the camera orbit angle. Redraws at 8 FPS. */
+/** Zoomed-in local radar: 34-unit radius, rotated to the camera orbit angle. Redraws at 4 FPS. */
 export function drawMinimap(): void {
   const ctx = minimapCanvas.getContext('2d');
   if (!ctx) return;
@@ -111,15 +111,12 @@ export function drawMinimap(): void {
   minimapWrap.dataset.draws = String(minimapDrawCount);
 }
 
-/** Keeps the N compass badge gliding around the radar border with the camera. */
-function compassFrame(): void {
-  if (appState.screen === 'game') {
-    const yaw = appState.game.cameraInfo.yaw;
-    const width = minimapWrap.clientWidth || 102;
-    const radius = Math.max(18, width / 2 - 9);
-    minimapCompass.style.transform = `translate(-50%, -50%) rotate(${yaw}rad) translateY(${-radius}px) rotate(${-yaw}rad)`;
-  }
-  window.requestAnimationFrame(compassFrame);
+/** Positions the N compass badge; called only with the throttled mini-map tick. */
+function updateCompass(): void {
+  const yaw = appState.game.cameraInfo.yaw;
+  const width = minimapWrap.clientWidth || 102;
+  const radius = Math.max(18, width / 2 - 9);
+  minimapCompass.style.transform = `translate(-50%, -50%) rotate(${yaw}rad) translateY(${-radius}px) rotate(${-yaw}rad)`;
 }
 
 export function applyMinimapVisibility(): void {
@@ -146,17 +143,15 @@ export function toggleMinimap(): void {
   }
 }
 
-function minimapFrame(now: number): void {
-  // 8 FPS radar redraws (every 125 ms). The compass badge updates separately
-  // with a cheap DOM transform every animation frame.
-  if (minimapEnabled && appState.screen === 'game' && now - minimapLastDraw >= MINIMAP_FRAME_MS) {
-    minimapLastDraw = now;
-    drawMinimap();
-  }
-  window.requestAnimationFrame(minimapFrame);
-}
+let minimapTimer = 0;
 
+/** Draws the mini-map on a separate 4 FPS timer, outside requestAnimationFrame. */
 export function startMinimapLoop(): void {
-  window.requestAnimationFrame(minimapFrame);
-  window.requestAnimationFrame(compassFrame);
+  if (minimapTimer !== 0) return;
+  minimapTimer = window.setInterval(() => {
+    if (appState.screen !== 'game' || !minimapEnabled) return;
+    minimapLastDraw = performance.now();
+    drawMinimap();
+    updateCompass();
+  }, MINIMAP_TIMER_MS);
 }

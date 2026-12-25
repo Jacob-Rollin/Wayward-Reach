@@ -22,6 +22,11 @@ function deadzone(value: number, threshold: number): number {
 export class InputManager {
   mode: InputMode = 'keyboard';
   onModeChange?: (mode: InputMode) => void;
+  /** Immediate touch-button hooks: run the action inside the pointerdown handler. */
+  onAttackPressed?: () => void;
+  onInteractPressed?: () => void;
+  onRationPressed?: () => void;
+  onBlockPressed?: () => void;
   /** View / Select button on a standard gamepad (button 8). */
   onViewPressed?: () => void;
   /** B / Circle button on a standard gamepad (button 1). */
@@ -32,6 +37,8 @@ export class InputManager {
   onChatPressed?: () => void;
 
   private keys = new Set<string>();
+  /** Polled WASD / Arrow vector, refreshed in update() every frame. */
+  private keyMove = { x: 0, y: 0 };
   private touchMove = { x: 0, y: 0 };
   private padMove = { x: 0, y: 0 };
   private padLook = { x: 0, y: 0 };
@@ -144,11 +151,12 @@ export class InputManager {
 
   private onBlur = (): void => {
     this.keys.clear();
-    this.touchMove.x = 0;
-    this.touchMove.y = 0;
+    this.keyMove.x = 0;
+    this.keyMove.y = 0;
+    // touchMove and blockTouchHeld belong to the touch controls only. A window
+    // blur must not cancel a joystick or Block finger that is still down.
     this.blockKeyHeld = false;
     this.blockMouseHeld = false;
-    this.blockTouchHeld = false;
     this.dragId = null;
     this.dragMode = 'none';
     this.orbitDX = 0;
@@ -264,8 +272,21 @@ export class InputManager {
     this.zoomDelta += clamp(delta, -180, 180);
   };
 
+  /** Continuous movement keys are polled every frame; actions never change them. */
+  private pollMovementKeys(): void {
+    let x = 0;
+    let y = 0;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y -= 1;
+    this.keyMove.x = x;
+    this.keyMove.y = y;
+  }
+
   // Called once per frame before reading input.
   update(): void {
+    this.pollMovementKeys();
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
     let pad = this.activePad;
     if (!pad || !pad.connected) {
@@ -358,12 +379,8 @@ export class InputManager {
   private readonly orbitScratch = { dx: 0, dy: 0 };
 
   getMovement(): Movement {
-    let x = 0;
-    let y = 0;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y -= 1;
+    let x = this.keyMove.x;
+    let y = this.keyMove.y;
     x += this.touchMove.x + this.padMove.x;
     y += this.touchMove.y + this.padMove.y;
     const length = Math.hypot(x, y);
@@ -401,18 +418,30 @@ export class InputManager {
   }
 
   triggerAttack(): void {
-    this.attackQueued = true;
     this.setMode('touch');
+    if (this.onAttackPressed) {
+      this.onAttackPressed();
+      return;
+    }
+    this.attackQueued = true;
   }
 
   triggerInteract(): void {
-    this.interactQueued = true;
     this.setMode('touch');
+    if (this.onInteractPressed) {
+      this.onInteractPressed();
+      return;
+    }
+    this.interactQueued = true;
   }
 
   triggerRation(): void {
-    this.rationQueued = true;
     this.setMode('touch');
+    if (this.onRationPressed) {
+      this.onRationPressed();
+      return;
+    }
+    this.rationQueued = true;
   }
 
   /** Touch and test hook: press or release the Block button. */
@@ -421,6 +450,10 @@ export class InputManager {
       if (!this.blockTouchHeld) this.blockPressed = true;
       this.blockTouchHeld = true;
       this.setMode('touch');
+      if (this.onBlockPressed) {
+        this.blockPressed = false;
+        this.onBlockPressed();
+      }
     } else {
       this.blockTouchHeld = false;
     }
@@ -488,8 +521,10 @@ export class InputManager {
 
   clearQueues(): void {
     this.keys.clear();
-    this.touchMove.x = 0;
-    this.touchMove.y = 0;
+    this.keyMove.x = 0;
+    this.keyMove.y = 0;
+    // Do not clear touchMove or blockTouchHeld here. Touch controls reset
+    // their own state only when the owning finger ends or a modal opens.
     this.attackQueued = false;
     this.interactQueued = false;
     this.rationQueued = false;
@@ -499,7 +534,6 @@ export class InputManager {
     this.prevPadChat = false;
     this.blockPressed = false;
     this.blockMouseHeld = false;
-    this.blockTouchHeld = false;
     this.orbitDX = 0;
     this.orbitDY = 0;
     this.zoomDelta = 0;

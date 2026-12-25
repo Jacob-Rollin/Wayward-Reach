@@ -202,7 +202,7 @@ export class LivestockHerd {
     this.group.name = 'LivestockPasture';
     this.group.visible = false;
     const rng = mulberry32(0x51a7c0de);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true });
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     const cowGeo = buildCowGeometry();
     const chickenGeo = buildChickenGeometry();
     const cowLegGeo = buildCowLegGeometry();
@@ -303,11 +303,12 @@ export class LivestockHerd {
   update(dt: number, time: number, playerX: number, playerZ: number): void {
     const dxp = PASTURE.x - playerX;
     const dzp = PASTURE.z - playerZ;
-    const near = dxp * dxp + dzp * dzp < 66 * 66;
+    // Only animate the herd inside 40 units of the hero; skip it completely beyond that.
+    const near = dxp * dxp + dzp * dzp < 40 * 40;
     if (this.group.visible !== near) this.group.visible = near;
     if (!near) return;
 
-    const step = Math.min(dt, 0.05);
+    const step = Math.min(dt, 0.2);
     for (const animal of this.animals) {
       let moving = false;
       if (!animal.alive) {

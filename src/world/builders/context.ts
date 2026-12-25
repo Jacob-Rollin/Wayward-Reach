@@ -9,8 +9,8 @@ import type { WorldSharedMaterials } from '../materials';
 export interface WorldBuilderThis {
   root: THREE.Group;
   globalProps: THREE.Group;
-  terrainMat: THREE.MeshLambertMaterial;
-  instancedPropMat: THREE.MeshStandardMaterial;
+  terrainMat: THREE.MeshBasicMaterial;
+  instancedPropMat: THREE.MeshLambertMaterial;
   shared: WorldSharedMaterials;
   // Builder-only internal fields and helper methods stay on the live World.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

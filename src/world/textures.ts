@@ -48,14 +48,17 @@ function makeTexture(canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasText
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  texture.anisotropy = 2;
+  texture.anisotropy = 1;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.needsUpdate = true;
   return texture;
 }
 
 /**
  * Draws a wrapped canvas mark at (x, y), repeating it across the edges when it
- * comes close to a border so the 256x256 tile remains seamless.
+ * comes close to a border so the 128x128 tile remains seamless.
  */
 function wrapped(
   ctx: CanvasRenderingContext2D,
@@ -113,7 +116,7 @@ let grassBumpTexture: THREE.CanvasTexture | null = null;
 /** Multi-tone organic grass blades, moss patches and soil speckles (tileable). */
 export function getGrassTexture(): THREE.CanvasTexture {
   if (grassTexture) return grassTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   grassTexture = texture;
@@ -198,7 +201,7 @@ export function getGrassTexture(): THREE.CanvasTexture {
 /** Height map for the grass ground (blades raised, soil dimpled). */
 export function getGrassBumpTexture(): THREE.CanvasTexture {
   if (grassBumpTexture) return grassBumpTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   grassBumpTexture = texture;
@@ -252,7 +255,7 @@ let roadBumpTexture: THREE.CanvasTexture | null = null;
 /** Packed earth with pebbles, grit and subtle worn wheel ruts (tileable). */
 export function getRoadTexture(): THREE.CanvasTexture {
   if (roadTexture) return roadTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   roadTexture = texture;
@@ -335,7 +338,7 @@ export function getRoadTexture(): THREE.CanvasTexture {
 /** Pebble/rut height map for dirt and cobble road strips. */
 export function getRoadBumpTexture(): THREE.CanvasTexture {
   if (roadBumpTexture) return roadBumpTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   roadBumpTexture = texture;
@@ -383,7 +386,7 @@ let cobbleBumpTexture: THREE.CanvasTexture | null = null;
 /** Worn rounded cobblestones in mortar for the village plaza and walkways. */
 export function getCobbleTexture(): THREE.CanvasTexture {
   if (cobbleTexture) return cobbleTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   cobbleTexture = texture;
@@ -443,7 +446,7 @@ export function getCobbleTexture(): THREE.CanvasTexture {
 
 export function getCobbleBumpTexture(): THREE.CanvasTexture {
   if (cobbleBumpTexture) return cobbleBumpTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   cobbleBumpTexture = texture;
@@ -507,7 +510,7 @@ let woodBumpTexture: THREE.CanvasTexture | null = null;
 /** Warm wood-grain plank texture with seams and dark nail dots (tileable). */
 export function getWoodTexture(): THREE.CanvasTexture {
   if (woodTexture) return woodTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   woodTexture = texture;
@@ -615,7 +618,7 @@ export function getWoodTexture(): THREE.CanvasTexture {
 
 export function getWoodBumpTexture(): THREE.CanvasTexture {
   if (woodBumpTexture) return woodBumpTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   woodBumpTexture = texture;
@@ -671,7 +674,7 @@ let stoneBrickBumpTexture: THREE.CanvasTexture | null = null;
 /** Rough-hewn stone brick courses with mortar lines, chips and cracks. */
 export function getStoneBrickTexture(): THREE.CanvasTexture {
   if (stoneBrickTexture) return stoneBrickTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   stoneBrickTexture = texture;
@@ -780,7 +783,7 @@ function drawBrickRow(
 
 export function getStoneBrickBumpTexture(): THREE.CanvasTexture {
   if (stoneBrickBumpTexture) return stoneBrickBumpTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   stoneBrickBumpTexture = texture;
@@ -841,7 +844,7 @@ let groundGrainTexture: THREE.CanvasTexture | null = null;
 /** Subtle tileable soil / grass grain multiplied over vertex colours. */
 export function getGroundGrainTexture(): THREE.CanvasTexture {
   if (groundGrainTexture) return groundGrainTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   groundGrainTexture = texture;
@@ -861,7 +864,7 @@ let waterBumpTexture: THREE.CanvasTexture | null = null;
 /** Stylized tileable ripple and glint map scrolled across rivers and ponds. */
 export function getWaterTexture(): THREE.CanvasTexture {
   if (waterTexture) return waterTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   waterTexture = texture;
@@ -906,7 +909,7 @@ export function getWaterTexture(): THREE.CanvasTexture {
 /** Tileable ripple height map for glossy bump-lit water waves. */
 export function getWaterBumpTexture(): THREE.CanvasTexture {
   if (waterBumpTexture) return waterBumpTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   waterBumpTexture = texture;
@@ -940,7 +943,7 @@ let foamTexture: THREE.CanvasTexture | null = null;
 /** Bright patchy white foam band; U runs along the shore and V across the band. */
 export function getFoamTexture(): THREE.CanvasTexture {
   if (foamTexture) return foamTexture;
-  const size = 256;
+  const size = 128;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   texture.wrapT = THREE.ClampToEdgeWrapping;

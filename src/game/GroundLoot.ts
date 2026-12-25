@@ -25,7 +25,7 @@ export class GroundLootSystem {
   private readonly geometry: THREE.BufferGeometry;
   private readonly glowGeometry: THREE.RingGeometry;
   private readonly haloGeometry: THREE.CircleGeometry;
-  private readonly material: THREE.MeshStandardMaterial;
+  private readonly material: THREE.MeshLambertMaterial;
   private readonly glowMaterial: THREE.MeshBasicMaterial;
   private readonly haloMaterial: THREE.MeshBasicMaterial;
   private readonly dummy = new THREE.Object3D();
@@ -51,10 +51,8 @@ export class GroundLootSystem {
       base.dispose();
     }
 
-    this.material = new THREE.MeshStandardMaterial({
+    this.material = new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      roughness: 0.58,
-      metalness: 0.05,
       emissive: 0xffa62e,
       emissiveIntensity: 0.72,
     });

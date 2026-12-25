@@ -30,7 +30,8 @@ export class CameraController {
   previewAnchorY = 0.5;
 
   get previewYaw(): number {
-    return this.menuTime * 0.38 + this.previewSpin;
+    // Front-facing by default; only pointer dragging turns the turntable.
+    return this.previewSpin;
   }
 
   resetForSpawn(x: number, z: number): void {

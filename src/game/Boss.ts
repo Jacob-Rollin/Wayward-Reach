@@ -15,7 +15,7 @@ const HIT_STUN = 0.22;
 const BOSS_RADIUS = 0.95;
 
 interface FlashEntry {
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshLambertMaterial;
   emissive: number;
   intensity: number;
 }
@@ -249,7 +249,7 @@ export class Boss {
     }
   }
 
-  private reg(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  private reg(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
     this.flashMats.push({
       material,
       emissive: material.emissive.getHex(),
@@ -600,7 +600,7 @@ export class Boss {
     // Flowing tattered robe as the lower body.
     const robeBottom = shadowMesh(this.rig, new THREE.ConeGeometry(0.72, 1.15, 8, 1, true), robeDark, 0, 0.56, 0);
     robeBottom.position.y = 0.58;
-    const tatterMat = new THREE.MeshStandardMaterial({ color: 0x233531, roughness: 0.98, side: THREE.DoubleSide, flatShading: true });
+    const tatterMat = new THREE.MeshLambertMaterial({ color: 0x233531, side: THREE.DoubleSide, flatShading: true });
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * TAU;
       const strip = shadowMesh(this.rig, new THREE.ConeGeometry(0.19, 0.6 + (i % 3) * 0.14, 4), tatterMat, Math.cos(a) * 0.42, 0.12, Math.sin(a) * 0.42);
