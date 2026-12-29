@@ -7,8 +7,29 @@ import {
   type PagesFunction,
 } from './_lib';
 
-function objectOr<T>(value: unknown, fallback: T): unknown {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : fallback;
+function objectOr<T>(value: unknown, fallback: T): T {
+  return (value && typeof value === 'object' && !Array.isArray(value) ? value : fallback) as T;
+}
+
+function preset(value: unknown, fallback: number, count: number): number {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(count - 1, Math.max(0, n));
+}
+
+/** Persists all 7 appearance selections (body, skin, hair, shirt, pants). */
+function cleanAppearance(raw: unknown): Record<string, number> {
+  const value = objectOr<Record<string, unknown>>(raw, {});
+  const legacy = value.body === undefined && value.shirtStyle === undefined;
+  return {
+    body: preset(value.body, 0, 2),
+    skin: preset(value.skin, 1, 8),
+    hairStyle: legacy ? 0 : preset(value.hairStyle, 0, 6),
+    hairColor: legacy ? 1 : preset(value.hairColor, 0, 8),
+    shirtStyle: legacy ? preset(value.heroClass, 0, 5) : preset(value.shirtStyle, 0, 5),
+    shirt: preset(value.shirt, 0, 10),
+    pants: preset(value.pants, 0, 8),
+  };
 }
 
 function cleanSave(raw: unknown): Record<string, unknown> | null {
@@ -18,7 +39,7 @@ function cleanSave(raw: unknown): Record<string, unknown> | null {
   if (!required.every((key) => key in value)) return null;
   return {
     version: Number.isFinite(Number(value.version)) ? Number(value.version) : 1,
-    appearance: objectOr(value.appearance, {}),
+    appearance: cleanAppearance(value.appearance),
     skills: objectOr(value.skills, {}),
     gp: Math.max(0, Math.min(999999, Math.floor(Number(value.gp) || 0))),
     inventory: objectOr(value.inventory, {}),
@@ -29,6 +50,7 @@ function cleanSave(raw: unknown): Record<string, unknown> | null {
     upgrades: objectOr(value.upgrades, undefined),
     counters: objectOr(value.counters, undefined),
     shortcut_unlocked: Boolean(value.shortcut_unlocked),
+    rift_unlocked: Boolean(value.rift_unlocked ?? (value.quests as Record<string, unknown> | undefined)?.riftUnlocked),
   };
 }
 

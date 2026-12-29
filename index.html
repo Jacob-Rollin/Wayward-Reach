@@ -3,18 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
-    <meta name="theme-color" content="#0f1b17" />
+    <meta name="theme-color" content="#0c1719" />
     <meta name="description" content="Wayward Reach is a 280x280 top-down open-world action RPG. Sign in to save your hero, then join one shared multiplayer world. Parry and block, explore seven regions, fish, fletch bows, forge shields, brew potions, bank loot, brave the Wilderness and defeat six bosses." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Wayward Reach" />
     <title>Wayward Reach — Open-World Action RPG</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2314221c'/%3E%3Cpath d='M33 9c3 9 13 13 13 26 0 11-8 19-14 19s-14-7-14-18c0-6 3-10 6-14 1 4 3 6 5 7-1-8 1-15 4-20Z' fill='%23ffad4d'/%3E%3Cpath d='M32 34c2 4 5 5 5 10 0 5-3 8-5 8s-6-3-6-8c0-4 3-6 6-10Z' fill='%23fff0b8'/%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
   </head>
   <body data-screen="landing">
     <canvas id="game-canvas" aria-label="Wayward Reach 3D game world"></canvas>
+    <div id="dungeon-fade" aria-hidden="true"></div>
     <div id="scene-shade" aria-hidden="true"></div>
     <div id="vignette" aria-hidden="true"></div>
     <div id="hurt-vignette" aria-hidden="true"></div>
@@ -23,7 +24,7 @@
     <div id="hud" aria-hidden="true">
       <div id="perf-pill" class="perf-pill" role="status" aria-live="off" hidden>FPS: -- | Calls: --</div>
       <div class="hud-top">
-        <button id="hero-card" class="hud-panel hero-card" type="button" tabindex="-1" aria-label="Open Character Drawer" aria-haspopup="dialog" title="Character Drawer (Tab / I)">
+        <button id="hero-card" class="hud-panel hero-card rpg-player-frame" type="button" tabindex="-1" aria-label="Open Backpack" aria-haspopup="dialog">
           <div class="hero-avatar" id="hud-avatar" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6l-7-3Z" />
@@ -33,36 +34,26 @@
           <div class="hero-info">
             <div class="hero-line">
               <span id="hud-name">Rowan</span>
+              <span class="hero-dot" aria-hidden="true">·</span>
               <span id="hud-level" class="level-chip">Lv 1</span>
             </div>
-            <div class="hp-line">
+            <div class="hp-line rpg-bar hp">
+              <span class="rpg-bar-tag">HP</span>
               <div class="hp-track"><i id="hp-fill"></i></div>
               <span id="hp-text">100</span>
             </div>
-            <div class="resources" aria-label="Resources">
-              <div class="resource wood" title="Wood">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 3 5 8.5 7.5 20h9L19 8.5 12 3Z" />
-                  <path d="M12 3v6m0 0L8 6.6M12 9l4-2.4M12 9v8" />
-                </svg>
-                <span class="res-label">Wood</span><b id="wood-count">0</b>
-              </div>
-              <div class="resource ore" title="Ore">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m12 3 7 5.5-2.5 10h-9L5 8.5 12 3Z" />
-                  <path d="M5 8.5h14M9.5 8.5 12 18.5l2.5-10L12 3" />
-                </svg>
-                <span class="res-label">Ore</span><b id="ore-count">0</b>
-              </div>
-              <div class="resource xp" title="Combat XP">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m12 2.8 2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.4l6.3-.8L12 2.8Z" />
-                </svg>
-                <span class="res-label">Combat XP</span><b id="xp-count">0</b>
-              </div>
+            <div class="rpg-bar stamina">
+              <span class="rpg-bar-tag">ST</span>
+              <div class="hp-track"><i id="stamina-fill"></i></div>
             </div>
+            <div class="rpg-bar prayer">
+              <span class="rpg-bar-tag">PR</span>
+              <div class="hp-track"><i id="prayer-fill"></i></div>
+            </div>
+            <div class="xp-sliver"><i id="xp-sliver-fill"></i></div>
           </div>
         </button>
+        <div id="buff-icons" class="buff-icons" aria-label="Active buffs"></div>
 
         <div class="hud-right">
           <button id="room-chip" class="room-chip" type="button" tabindex="-1" hidden aria-label="Open party panel">
@@ -72,52 +63,114 @@
             <span id="room-chip-sep" class="room-chip-sep" hidden>•</span>
             <span id="room-chip-count" class="room-chip-count" hidden>1 online</span>
           </button>
-          <div id="net-status" class="net-status"><span class="status-dot"></span><span id="net-status-text">Solo</span></div>
-          <div class="hud-buttons">
-            <button id="ration-chip" class="hud-pill ration-chip" type="button" tabindex="-1" aria-label="Eat best food" title="Eat best food (R)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M5 14c0-4.4 3.1-8 7-8s7 3.6 7 8c0 2.6-1.4 4.5-3 5.5H8c-1.6-1-3-2.9-3-5.5Z" />
-                <path d="M8 19.5h8M9.5 22h5M12 3v3" />
-              </svg>
-              <span>Food</span>
-              <b id="ration-count">0</b>
-            </button>
-            <button id="chat-toggle" class="hud-pill icon-pill chat-toggle" type="button" tabindex="-1" aria-label="Open Quick Chat" aria-haspopup="dialog" aria-expanded="false" title="Quick Chat (C / D-Pad Up)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 3.5V17H4.5A1.5 1.5 0 0 1 3 15.5V7a1.5 1.5 0 0 1 1.5-1.5Z" />
-                <path d="M7.5 9.5h9M7.5 12.8h6" />
-              </svg>
-            </button>
-            <button id="skills-toggle" class="hud-pill skills-toggle" type="button" tabindex="-1" aria-label="Open Character Drawer" aria-pressed="false" title="Character Drawer (Tab / I)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4 19V5m0 14h16M7 15l3.2-4 3 2.4L18 7" />
-                <circle cx="7" cy="15" r="1.1" fill="currentColor" stroke="none" />
-                <circle cx="10.2" cy="11" r="1.1" fill="currentColor" stroke="none" />
-                <circle cx="13.2" cy="13.4" r="1.1" fill="currentColor" stroke="none" />
-                <circle cx="18" cy="7" r="1.1" fill="currentColor" stroke="none" />
-              </svg>
-              <span>Character</span>
-            </button>
-            <button id="minimap-toggle" class="hud-pill icon-pill minimap-toggle" type="button" tabindex="-1" aria-label="Toggle mini-map" aria-pressed="true" title="Mini-map">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Z" />
-                <path d="M9 4v14M15 6v14" />
-              </svg>
-            </button>
-            <button id="home-teleport-btn" class="hud-pill home-teleport-btn" type="button" tabindex="-1" aria-label="Home Teleport to Emberwood Village" title="Home Teleport (H)">
-              <i id="home-teleport-ring" class="home-ring" aria-hidden="true"></i>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 3v6m0 0L8.5 5.5M12 9l3.5-3.5" />
-                <path d="M5 13.5 12 20l7-6.5" />
-              </svg>
-              <span id="home-teleport-label">Home</span>
-            </button>
-            <button id="settings-toggle" class="hud-pill icon-pill settings-toggle" type="button" tabindex="-1" aria-label="Open settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu" title="Settings">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3.1" />
-                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08c.26.63.86 1.04 1.54 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03Z" />
-              </svg>
-            </button>
+          <div class="rpg-corner">
+            <div class="audio-hud" id="audio-hud">
+              <button id="audio-mute-btn" class="audio-hud-btn" type="button" tabindex="-1" aria-label="Mute audio (M)" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 9.5v5h3.4l4.6 3.7V5.8L7.4 9.5H4Z" />
+                  <path id="audio-mute-wave" d="M15.5 9a4.4 4.4 0 0 1 0 6M18.2 6.8a8 8 0 0 1 0 10.4" />
+                  <path id="audio-mute-slash" d="m4 4 16 16" hidden />
+                </svg>
+              </button>
+              <button id="audio-mix-btn" class="audio-hud-btn" type="button" tabindex="-1" aria-label="Audio volume mixer" aria-haspopup="true" aria-expanded="false" aria-controls="audio-popover">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5" />
+                  <circle cx="15" cy="7" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="13" cy="17" r="2" />
+                </svg>
+              </button>
+              <div id="audio-popover" class="audio-popover" hidden role="dialog" aria-label="Audio volumes">
+                <div class="audio-popover-head">
+                  <span class="eyebrow">AUDIO</span>
+                  <button id="audio-popover-close" class="audio-pop-close" type="button" tabindex="-1" aria-label="Close audio mixer">×</button>
+                </div>
+                <label class="audio-slider-row" for="audio-master">
+                  <span>Master</span>
+                  <input id="audio-master" type="range" min="0" max="100" step="1" value="80" aria-label="Master volume" />
+                  <b id="audio-master-val">80</b>
+                </label>
+                <label class="audio-slider-row" for="audio-music">
+                  <span>Music</span>
+                  <input id="audio-music" type="range" min="0" max="100" step="1" value="70" aria-label="Music volume" />
+                  <b id="audio-music-val">70</b>
+                </label>
+                <label class="audio-slider-row" for="audio-sfx">
+                  <span>SFX</span>
+                  <input id="audio-sfx" type="range" min="0" max="100" step="1" value="85" aria-label="SFX volume" />
+                  <b id="audio-sfx-val">85</b>
+                </label>
+                <div class="audio-popover-foot"><span>M mute · F1 photo mode</span></div>
+              </div>
+            </div>
+            <div class="minimap-stage">
+              <div id="minimap-wrap" class="minimap-wrap" role="button" tabindex="-1" aria-label="Open world map" hidden>
+                <canvas id="minimap-canvas" width="220" height="220" aria-hidden="true"></canvas>
+                <span id="minimap-compass" class="minimap-compass" aria-hidden="true">N</span>
+              </div>
+              <button id="minimap-toggle" class="minimap-toggle" type="button" tabindex="-1" aria-label="Toggle mini-map" aria-pressed="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Z" />
+                  <path d="M9 4v14M15 6v14" />
+                </svg>
+              </button>
+              <div class="minimap-tools" role="toolbar" aria-label="Map and menu">
+                <button id="chat-toggle" class="rpg-mini-btn" type="button" tabindex="-1" aria-label="Open Quick Chat" aria-haspopup="dialog" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 3.5V17H4.5A1.5 1.5 0 0 1 3 15.5V7a1.5 1.5 0 0 1 1.5-1.5Z" />
+                    <path d="M7.5 9.5h9M7.5 12.8h6" />
+                  </svg>
+                </button>
+                <button id="worldmap-btn" class="rpg-mini-btn" type="button" tabindex="-1" aria-label="Open world map" aria-haspopup="dialog">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Z" />
+                    <path d="M9 4v14M15 6v14" />
+                  </svg>
+                </button>
+                <button id="home-teleport-btn" class="rpg-mini-btn home-teleport-btn" type="button" tabindex="-1" aria-label="Home Teleport to Emberwood Village">
+                  <i id="home-teleport-ring" class="home-ring" aria-hidden="true"></i>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v6m0 0L8.5 5.5M12 9l3.5-3.5" />
+                    <path d="M5 13.5 12 20l7-6.5" />
+                  </svg>
+                  <span id="home-teleport-label">Home</span>
+                </button>
+              </div>
+              <div id="net-status" class="net-status"><span class="status-dot"></span><span id="net-status-text">Offline</span></div>
+            </div>
+            <div id="drawer-tabs" class="rpg-tabbar" role="tablist" aria-label="Character and settings">
+              <button type="button" tabindex="-1" class="rpg-tab drawer-tab active" role="tab" data-tab="backpack" aria-selected="true" aria-label="Backpack">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 8V6a5 5 0 0 1 10 0v2M5 8h14l1.2 11.2a1.5 1.5 0 0 1-1.5 1.8H5.3a1.5 1.5 0 0 1-1.5-1.8L5 8Z" />
+                  <path d="M9.5 12h5" />
+                </svg>
+              </button>
+              <button type="button" tabindex="-1" class="rpg-tab drawer-tab" role="tab" data-tab="worn" aria-selected="false" aria-label="Worn Equipment">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6l-7-3Z" />
+                  <path d="M9 12h6" />
+                </svg>
+              </button>
+              <button id="skills-toggle" type="button" tabindex="-1" class="rpg-tab drawer-tab" role="tab" data-tab="skills" aria-selected="false" aria-label="Skills">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19V5m0 14h16M7 15l3.2-4 3 2.4L18 7" />
+                  <circle cx="7" cy="15" r="1.1" fill="currentColor" stroke="none" />
+                  <circle cx="10.2" cy="11" r="1.1" fill="currentColor" stroke="none" />
+                  <circle cx="13.2" cy="13.4" r="1.1" fill="currentColor" stroke="none" />
+                  <circle cx="18" cy="7" r="1.1" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              <button type="button" tabindex="-1" class="rpg-tab drawer-tab" role="tab" data-tab="quests" aria-selected="false" aria-label="Quests">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 4h12v16l-3-2-3 2-3-2-3 2V4Z" />
+                  <path d="M9 8.5h6M9 12.5h6" />
+                </svg>
+              </button>
+              <button id="settings-toggle" class="rpg-tab" type="button" tabindex="-1" aria-label="Settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3.1" />
+                  <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08c.26.63.86 1.04 1.54 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03Z" />
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -125,9 +178,16 @@
       <div id="settings-menu" class="settings-menu" hidden role="dialog" aria-label="Settings">
         <div class="settings-head">
           <span class="eyebrow">SETTINGS</span>
-          <button id="settings-close" class="icon-button settings-close" type="button" tabindex="-1" aria-label="Close settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
-          </button>
+          <div class="settings-head-actions">
+            <button id="controls-help-btn" class="rpg-head-btn" type="button" tabindex="-1" aria-label="Show controls" aria-expanded="false" aria-controls="controls-popup">?</button>
+            <button id="settings-close" class="icon-button settings-close" type="button" tabindex="-1" aria-label="Close settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        </div>
+        <div id="controls-popup" class="controls-popup" hidden>
+          <div class="controls-popup-head"><span>CONTROLS</span><button id="controls-close" class="rpg-head-btn" type="button" tabindex="-1" aria-label="Close controls">×</button></div>
+          <div id="control-hint" class="control-hint"></div>
         </div>
         <div class="settings-row settings-row-column">
           <div class="settings-copy">
@@ -140,15 +200,16 @@
             <button id="settings-signout" class="btn btn-ghost btn-small" type="button" tabindex="-1">Sign Out</button>
           </div>
         </div>
-        <div class="settings-row">
+        <div class="settings-row settings-row-graphics">
           <div class="settings-copy">
-            <strong>Graphics: Low / High</strong>
-            <span>Low: clean fast style · High: textures and grass tufts</span>
+            <strong>Graphics Preset</strong>
+            <span>Low: fast clean style · Medium: HD textures · Ultra: full detail</span>
           </div>
-          <button id="graphics-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Toggle graphics quality between Low and High" aria-pressed="false">
-            <span id="graphics-toggle-state" class="toggle-state">Low</span>
-            <span class="toggle-track"><i class="toggle-knob"></i></span>
-          </button>
+          <div id="graphics-pill" class="graphics-pill" role="group" aria-label="Graphics preset">
+            <button class="graphics-pill-btn" type="button" tabindex="-1" data-graphics-quality="low" aria-pressed="false">Low</button>
+            <button class="graphics-pill-btn" type="button" tabindex="-1" data-graphics-quality="medium" aria-pressed="false">Medium</button>
+            <button class="graphics-pill-btn" type="button" tabindex="-1" data-graphics-quality="ultra" aria-pressed="false">Ultra</button>
+          </div>
         </div>
         <div class="settings-row">
           <div class="settings-copy">
@@ -162,10 +223,10 @@
         </div>
         <div class="settings-row">
           <div class="settings-copy">
-            <strong>Performance readout</strong>
+            <strong>FPS Counter</strong>
             <span>Show live FPS and draw calls</span>
           </div>
-          <button id="perf-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Show or hide performance readout" aria-pressed="true">
+          <button id="perf-toggle" class="toggle-switch" type="button" tabindex="-1" aria-label="Show or hide FPS counter" aria-pressed="true">
             <span id="perf-toggle-state" class="toggle-state">On</span>
             <span class="toggle-track"><i class="toggle-knob"></i></span>
           </button>
@@ -180,10 +241,36 @@
             <span class="toggle-track"><i class="toggle-knob"></i></span>
           </button>
         </div>
+        <div class="settings-row settings-row-keybinds">
+          <div class="settings-copy">
+            <strong>Controls &amp; Keybinds</strong>
+            <span>Keyboard, mouse and controller reference</span>
+          </div>
+          <button id="controls-keybinds-btn" class="btn btn-secondary btn-small settings-keybinds-btn" type="button" tabindex="-1">Controls &amp; Keybinds (?)</button>
+        </div>
+        <div class="settings-dev-tools" aria-label="Developer and testing tools">
+          <span class="eyebrow">DEVELOPER &amp; TESTING TOOLS</span>
+          <div class="settings-row">
+            <div class="settings-copy">
+              <strong>Unlimited GP</strong>
+              <span>Keeps carried Gold Pieces topped up at 99,999,999 GP</span>
+            </div>
+            <button id="dev-unlimited-gp" class="toggle-switch" type="button" tabindex="-1" aria-label="Toggle unlimited GP" aria-pressed="false">
+              <span id="dev-unlimited-gp-state" class="toggle-state">Off</span>
+              <span class="toggle-track"><i class="toggle-knob"></i></span>
+            </button>
+          </div>
+          <div class="settings-dev-actions">
+            <button id="dev-add-gp" class="btn btn-secondary btn-small" type="button" tabindex="-1">+1,000,000 GP</button>
+            <button id="dev-max-skills" class="btn btn-secondary btn-small" type="button" tabindex="-1">Max All Skills · Lv 99</button>
+            <button id="dev-teleport-lattice" class="btn btn-secondary btn-small" type="button" tabindex="-1">Teleport to The Iron Lattice</button>
+            <button id="dev-teleport-emberwood" class="btn btn-secondary btn-small" type="button" tabindex="-1">Teleport to Emberwood Village</button>
+          </div>
+        </div>
         <div class="settings-about">
           <span class="eyebrow">ABOUT WAYWARD REACH</span>
           <strong>Wayward Reach</strong>
-          <p>A 280 × 280 open-world action RPG. Start in Emberwood Village, gather and craft across seven regions, then brave the Wilderness and its six bosses. Every signed-in wanderer shares one open world.</p>
+          <p>A 360 × 360 open-world action RPG. Start in Emberwood Village, gather and craft across seven regions, then brave the Wilderness and its six bosses. Every signed-in wanderer shares one open world.</p>
           <span class="settings-version">Version 1.0.0 · Cloud saves by Cloudflare D1 · Open world by WebRTC</span>
         </div>
       </div>
@@ -201,13 +288,10 @@
         <span>WILDERNESS — PVP ENABLED</span>
       </div>
 
-      <div id="minimap-wrap" class="minimap-wrap" role="button" tabindex="-1" aria-label="Open full-screen world map" title="Open world map (M)" hidden>
-        <canvas id="minimap-canvas" width="220" height="220" aria-hidden="true"></canvas>
-        <span class="minimap-you-pill" aria-hidden="true">You Are Here</span>
-        <span id="minimap-compass" class="minimap-compass" aria-hidden="true">N</span>
+      <div id="rpg-hotbar" class="rpg-hotbar" role="toolbar" aria-label="Quick action hotbar">
+        <div id="hotbar-slots" class="hotbar-slots"></div>
+        <div id="hotbar-picker" class="hotbar-picker" role="menu" hidden></div>
       </div>
-
-      <div id="control-hint" class="control-hint"></div>
       <div id="downed-banner" class="downed-banner" hidden>
         <span class="downed-icon">✦</span>
         <div><strong>You were downed</strong><span>Returning to Emberwood Village…</span></div>
@@ -225,11 +309,15 @@
       <div class="worldmap-frame">
         <header class="worldmap-head">
           <div class="worldmap-heading">
-            <p class="eyebrow">WAYWARD REACH · 280 × 280 WORLD</p>
+            <p class="eyebrow">WAYWARD REACH · 360 × 360 WORLD</p>
             <h2 id="worldmap-title">World Map</h2>
           </div>
           <div class="worldmap-head-actions">
-            <span class="worldmap-hint">Drag to pan · Pinch or +/− to zoom · <kbd>M</kbd> / <kbd>B</kbd> close</span>
+            <div id="worldmap-tabs" class="worldmap-tabs" role="tablist" aria-label="Map view" hidden>
+              <button id="worldmap-tab-realm" class="worldmap-tab is-active" type="button" role="tab" aria-selected="true" tabindex="-1">Current Realm</button>
+              <button id="worldmap-tab-overworld" class="worldmap-tab" type="button" role="tab" aria-selected="false" tabindex="-1">Overworld Map</button>
+            </div>
+            <span class="worldmap-hint">Drag to pan · Wheel or pinch to zoom · <kbd>M</kbd> / <kbd>B</kbd> close</span>
             <button id="worldmap-close" class="worldmap-close" type="button" tabindex="-1" aria-label="Close world map">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
               <span>Close</span>
@@ -247,28 +335,41 @@
         </div>
         <footer class="worldmap-footer">
           <div id="worldmap-legend" class="worldmap-legend" aria-label="Map legend">
-            <span class="legend-item"><i class="legend-swatch legend-you"></i>You Are Here</span>
-            <span class="legend-item"><i class="legend-swatch legend-team"></i>Teammate</span>
-            <span class="legend-item"><i class="legend-swatch legend-tree"></i>Tree</span>
-            <span class="legend-item"><i class="legend-swatch legend-ore-amber"></i><i class="legend-swatch legend-ore-blue"></i>Ore</span>
-            <span class="legend-item"><i class="legend-swatch legend-station"></i>Anvil · Flame · Coin · Chest · Bow</span>
-            <span class="legend-item"><i class="legend-swatch legend-station"></i>Gold Star: Quest NPC</span>
-            <span class="legend-item"><i class="legend-swatch legend-enemy"></i>Enemy</span>
-            <span class="legend-item"><i class="legend-swatch legend-boss"></i>Skull: Boss / Slayer</span>
-            <span class="legend-item"><i class="legend-swatch legend-fish"></i>Fish: Fishing Spot</span>
-            <span class="legend-item"><i class="legend-swatch legend-water"></i>Water</span>
-            <span class="legend-item"><i class="legend-swatch legend-road"></i>Road</span>
-            <span class="legend-item"><i class="legend-swatch legend-building"></i>Building</span>
-            <span class="legend-item"><i class="legend-swatch legend-wild"></i>Wilderness</span>
+            <span class="legend-item"><i class="legend-swatch legend-you"></i>Player</span>
+            <span class="legend-item"><i class="legend-swatch legend-quest"></i>Tracked Quest</span>
+            <span class="legend-item"><i class="legend-swatch legend-bank"></i>Bank / Shops</span>
+            <span class="legend-item"><i class="legend-swatch legend-dungeon"></i>Dungeons</span>
+            <span class="legend-item"><i class="legend-swatch legend-boss"></i>Bosses</span>
+            <span class="legend-item"><i class="legend-swatch legend-wild"></i>Wilderness PvP</span>
           </div>
           <div class="worldmap-zoom" role="group" aria-label="Map zoom controls">
-            <button id="worldmap-zoom-out" class="worldmap-zoom-btn" type="button" tabindex="-1" aria-label="Zoom out" title="Zoom out">−</button>
-            <button id="worldmap-zoom-in" class="worldmap-zoom-btn" type="button" tabindex="-1" aria-label="Zoom in" title="Zoom in">+</button>
-            <button id="worldmap-recenter" class="worldmap-recenter-btn" type="button" tabindex="-1" title="Show the whole world">Whole Map</button>
+            <button id="worldmap-zoom-out" class="worldmap-zoom-btn" type="button" tabindex="-1" aria-label="Zoom out">−</button>
+            <button id="worldmap-zoom-in" class="worldmap-zoom-btn" type="button" tabindex="-1" aria-label="Zoom in">+</button>
+            <button id="worldmap-recenter" class="worldmap-recenter-btn" type="button" tabindex="-1">Whole Map</button>
           </div>
         </footer>
       </div>
     </section>
+
+    <div id="keybinds-overlay" class="keybinds-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="keybinds-title">
+      <section class="keybinds-modal">
+        <header class="keybinds-head">
+          <div>
+            <p class="eyebrow">WAYWARD REACH · REFERENCE</p>
+            <h2 id="keybinds-title">Controls &amp; Keybinds</h2>
+          </div>
+          <button id="keybinds-close" class="keybinds-close" type="button" tabindex="-1" aria-label="Close controls and keybinds">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            <span>Close</span>
+          </button>
+        </header>
+        <div id="keybinds-body" class="keybinds-body"></div>
+        <footer class="keybinds-footer">
+          <span>Right / Middle drag: camera orbit &amp; pitch · Wheel: zoom</span>
+          <span><kbd>Esc</kbd> closes this window</span>
+        </footer>
+      </section>
+    </div>
 
     <div id="interaction-prompt" class="interaction-prompt" role="button" tabindex="-1" hidden>
       <kbd id="prompt-key">F</kbd>
@@ -325,6 +426,7 @@
     </aside>
 
     <!-- ==================== CHARACTER & STATION DRAWER ================= -->
+    <div id="craft-backdrop" class="craft-backdrop" hidden aria-hidden="true"></div>
     <aside id="craft-drawer" class="craft-drawer" hidden aria-label="Character Drawer">
       <header class="coop-head">
         <div>
@@ -335,21 +437,37 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
       </header>
-      <nav id="drawer-tabs" class="drawer-tabs" role="tablist" aria-label="Character tabs">
-        <button type="button" tabindex="-1" class="drawer-tab active" role="tab" data-tab="backpack" aria-selected="true">Backpack</button>
-        <button type="button" tabindex="-1" class="drawer-tab" role="tab" data-tab="worn" aria-selected="false">Worn Equipment</button>
-        <button type="button" tabindex="-1" class="drawer-tab" role="tab" data-tab="skills" aria-selected="false">Skills</button>
-        <button type="button" tabindex="-1" class="drawer-tab" role="tab" data-tab="quests" aria-selected="false">Quests</button>
-      </nav>
-
       <div id="tab-skills" class="drawer-panel" data-panel="skills" hidden>
         <section class="drawer-section" aria-label="Skills">
           <div class="drawer-heading"><span class="eyebrow">SKILLS</span><span class="drawer-note">Your hero</span></div>
+          <div class="rpg-resource-strip" aria-label="Resources">
+            <div class="resource wood">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3 5 8.5 7.5 20h9L19 8.5 12 3Z" />
+                <path d="M12 3v6m0 0L8 6.6M12 9l4-2.4M12 9v8" />
+              </svg>
+              <span class="res-label">Wood</span><b id="wood-count">0</b>
+            </div>
+            <div class="resource ore">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 3 7 5.5-2.5 10h-9L5 8.5 12 3Z" />
+                <path d="M5 8.5h14M9.5 8.5 12 18.5l2.5-10L12 3" />
+              </svg>
+              <span class="res-label">Ore</span><b id="ore-count">0</b>
+            </div>
+            <div class="resource xp">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 2.8 2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.4l6.3-.8L12 2.8Z" />
+              </svg>
+              <span class="res-label">Combat XP</span><b id="xp-count">0</b>
+            </div>
+          </div>
           <div id="skill-list" class="skill-list"></div>
+          <div id="skill-preview" class="skill-preview" aria-live="polite" hidden></div>
         </section>
-        <section class="drawer-section" aria-label="Shared pack">
-          <div class="drawer-heading"><span class="eyebrow">PARTY PACK</span><span id="pack-trophy" class="pack-trophy">Trophies 0/6</span></div>
-          <div id="pack-row" class="pack-row"></div>
+        <section class="drawer-section skills-trophy-section" aria-label="Trophies">
+          <div class="skills-trophy-bar"><span class="eyebrow">TROPHIES</span><span id="pack-trophy" class="pack-trophy">Trophies 0/6</span></div>
+          <div id="pack-row" class="pack-row" hidden></div>
         </section>
       </div>
 
@@ -357,6 +475,15 @@
         <section class="drawer-section" aria-label="Station and shop">
           <div class="drawer-heading"><span id="station-eyebrow" class="eyebrow">STATION</span><span id="station-note" class="drawer-note">Shared by the party</span></div>
           <p id="station-desc" class="station-desc"></p>
+          <div id="robot-dungeon-wrap" class="shop-wrap" aria-label="Iron Lattice dungeon mode" hidden>
+            <div class="drawer-heading"><span class="eyebrow">IRON LATTICE DUNGEON</span><span class="drawer-note">Co-Op Replayable</span></div>
+            <p id="robot-dungeon-desc" class="station-desc"></p>
+            <div class="shop-list">
+              <button id="robot-dungeon-normal" class="btn btn-small" type="button">Normal mode</button>
+              <button id="robot-dungeon-heroic" class="btn btn-small" type="button">Heroic mode</button>
+            </div>
+            <p class="station-desc">Heroic mode gives enemies and mini-bosses +75% health and +35% damage. Caches, veins and rewards give more loot each run.</p>
+          </div>
           <div id="shop-wrap" class="shop-wrap" aria-label="Buy and sell shop" hidden>
             <div class="drawer-heading"><span class="eyebrow">BUY &amp; SELL</span><span id="shop-gold" class="drawer-note">0 GP</span></div>
             <p id="shop-desc" class="station-desc"></p>
@@ -365,16 +492,34 @@
             <div class="drawer-heading shop-sell-head"><span class="eyebrow">SELL FROM BACKPACK</span><span class="drawer-note">Any item for GP</span></div>
             <div id="shop-sell-list" class="shop-list"></div>
           </div>
+          <div id="station-subtabs" class="station-subtabs" hidden role="tablist" aria-label="Station mode">
+            <button type="button" class="station-subtab active" data-station-sub="recipes" role="tab" aria-selected="true">Recipes</button>
+            <button type="button" class="station-subtab" data-station-sub="salvage" role="tab" aria-selected="false">Dismantle / Salvage</button>
+          </div>
           <div id="recipe-list" class="recipe-list"></div>
+          <div id="salvage-wrap" class="shop-wrap" aria-label="Dismantle and Salvage" hidden>
+            <div class="drawer-heading"><span class="eyebrow">DISMANTLE / SALVAGE · ANVIL / CYBER-FORGE</span><span id="salvage-mats" class="drawer-note">0 Scraps · 0 Dust</span></div>
+            <p class="station-desc">Break unwanted weapons, armor and shields into Metal Scraps and Aether Dust. Spend them with Awakening Crystals to upgrade gear to +1, +2 and +3.</p>
+            <div id="salvage-list" class="shop-list"></div>
+          </div>
+          <div id="awaken-wrap" class="shop-wrap" aria-label="Weapon Awakening" hidden>
+            <div class="drawer-heading"><span class="eyebrow">WEAPON AWAKENING · ANVIL / CYBER-FORGE</span><span id="awaken-crystals" class="drawer-note">0 Crystals</span></div>
+            <p id="awaken-note" class="station-desc">Spend Weapon Awakening Crystals from the Co-Op Bounty Board to upgrade a weapon from +1 to +3.</p>
+            <div id="awaken-list" class="shop-list"></div>
+          </div>
         </section>
       </div>
 
       <div id="tab-backpack" class="drawer-panel" data-panel="backpack" hidden>
         <section class="drawer-section" aria-label="Backpack">
-          <div class="drawer-heading"><span class="eyebrow">28-SLOT BACKPACK</span><span id="backpack-count" class="drawer-note">0 / 28 slots</span></div>
-          <p class="station-desc">Tap any item to use, equip or drop it as a glowing loot bag for you or a teammate to pick up. Bones can be buried, Potions drunk, and Monster-Hide Armor reduces damage by 15%. Banked items stay safe in the Wilderness.</p>
-          <div id="buff-chips" class="buff-chips"></div>
+          <div class="drawer-heading"><span class="eyebrow">BACKPACK</span><span id="backpack-count" class="drawer-note">0 / 28</span></div>
           <div id="backpack-grid" class="backpack-grid"></div>
+          <div id="buff-chips" class="buff-chips"></div>
+          <div id="gp-pouch" class="gp-pouch">
+            <span class="gp-pouch-icon" id="gp-pouch-icon" aria-hidden="true"></span>
+            <span class="gp-pouch-label">GP</span>
+            <strong id="gp-pouch-count">0</strong>
+          </div>
         </section>
       </div>
 
@@ -390,15 +535,16 @@
           <button id="backpack-action-use" class="btn btn-secondary btn-small" type="button" tabindex="-1">Use</button>
           <button id="backpack-action-drop1" class="btn btn-primary btn-small" type="button" tabindex="-1">Drop</button>
           <button id="backpack-action-dropall" class="btn btn-secondary btn-small" type="button" tabindex="-1">Drop All</button>
+          <button id="backpack-action-examine" class="btn btn-secondary btn-small" type="button" tabindex="-1">Examine</button>
           <button id="backpack-action-cancel" class="btn btn-ghost btn-small" type="button" tabindex="-1">Cancel</button>
         </div>
       </div>
 
       <div id="tab-worn" class="drawer-panel" data-panel="worn" hidden>
         <section class="drawer-section" aria-label="Worn equipment">
-          <div class="drawer-heading"><span class="eyebrow">WORN EQUIPMENT</span><span id="worn-stats" class="drawer-note">Attack 0 · Defense 0 · Ranged 0</span></div>
-          <p class="station-desc">Tap any equippable item in your 28-slot Backpack to wear it. The previous item swaps back into your backpack.</p>
+          <div class="drawer-heading"><span class="eyebrow">WORN EQUIPMENT</span><span id="worn-note" class="drawer-note">Paper-doll · tap to unequip</span></div>
           <div id="worn-grid" class="worn-grid"></div>
+          <div id="worn-stats" class="worn-stats" aria-label="Total equipment bonuses"></div>
         </section>
         <section class="drawer-section" aria-label="Owned tools and weapons">
           <div class="drawer-heading"><span class="eyebrow">TOOLS &amp; COMBAT</span><span class="drawer-note">Owned gear you can swap to</span></div>
@@ -406,34 +552,66 @@
         </section>
       </div>
 
-      <div id="tab-bank" class="drawer-panel" data-panel="bank" hidden>
-        <section class="drawer-section" aria-label="Bank">
-          <div class="drawer-heading"><span class="eyebrow">BANK CHEST</span><span id="bank-gold" class="drawer-note">0 GP carried</span></div>
-          <p id="bank-desc" class="station-desc"></p>
-          <div class="bank-columns">
-            <div>
-              <div class="drawer-heading"><span class="eyebrow">BACKPACK</span><span class="drawer-note">Deposit</span></div>
-              <div id="bank-pack-list" class="bank-list"></div>
+      <div id="tab-bank" class="drawer-panel bank-vault-panel" data-panel="bank" hidden>
+        <section class="bank-window" aria-label="Bank vault">
+          <header class="bank-window-head">
+            <div class="bank-title-block">
+              <span class="eyebrow">GRAND BANK VAULT</span>
+              <p id="bank-desc" class="bank-desc"></p>
             </div>
-            <div>
-              <div class="drawer-heading"><span class="eyebrow">BANK VAULT</span><span class="drawer-note">Withdraw</span></div>
-              <div id="bank-vault-list" class="bank-list"></div>
+            <div class="bank-gp-tools">
+              <span id="bank-gold" class="bank-gp-counter">0 GP carried · 0 GP banked</span>
+              <button id="bank-deposit-gp" class="btn btn-small" type="button">Deposit GP</button>
+              <button id="bank-withdraw-gp" class="btn btn-small" type="button">Withdraw GP</button>
+            </div>
+            <label class="bank-search">
+              <span>Search items</span>
+              <input id="bank-search" type="search" placeholder="Search items…" autocomplete="off" spellcheck="false" />
+            </label>
+          </header>
+          <div class="bank-dual">
+            <div class="bank-pane bank-pane-vault">
+              <div class="drawer-heading"><span class="eyebrow">BANK VAULT</span><span class="drawer-note">8 × 6 slots · drag or right-click</span></div>
+              <div class="bank-grid-wrap">
+                <div id="bank-vault-list" class="bank-slot-grid bank-slot-grid-8"></div>
+                <p id="bank-vault-empty" class="bank-empty-note" hidden>Bank vault is empty</p>
+              </div>
+            </div>
+            <div class="bank-pane bank-pane-pack">
+              <div class="drawer-heading"><span class="eyebrow">BACKPACK</span><span class="drawer-note">4 × 7 slots · drag or right-click</span></div>
+              <div class="bank-grid-wrap">
+                <div id="bank-pack-list" class="bank-slot-grid bank-slot-grid-4"></div>
+                <p id="bank-pack-empty" class="bank-empty-note" hidden>Backpack is empty</p>
+              </div>
             </div>
           </div>
+          <footer class="bank-action-bar">
+            <div class="bank-qty" role="group" aria-label="Withdraw and deposit quantity">
+              <span class="eyebrow">QUANTITY</span>
+              <button class="bank-qty-btn active" type="button" data-bank-qty="1" aria-pressed="true">1</button>
+              <button class="bank-qty-btn" type="button" data-bank-qty="5" aria-pressed="false">5</button>
+              <button class="bank-qty-btn" type="button" data-bank-qty="10" aria-pressed="false">10</button>
+              <button class="bank-qty-btn" type="button" data-bank-qty="all" aria-pressed="false">All</button>
+            </div>
+            <div class="bank-quick-actions">
+              <button id="bank-deposit-backpack" class="btn btn-secondary btn-small" type="button">Deposit Backpack</button>
+              <button id="bank-deposit-worn" class="btn btn-secondary btn-small" type="button">Deposit Worn Gear</button>
+            </div>
+          </footer>
         </section>
       </div>
 
       <div id="tab-quests" class="drawer-panel" data-panel="quests" hidden>
-        <section class="drawer-section" aria-label="Mini-quests">
-          <div class="drawer-heading"><span class="eyebrow">MINI-QUESTS</span><span id="quest-gate-note" class="drawer-note">Shortcut gate locked</span></div>
-          <p id="quest-desc" class="station-desc"></p>
+        <section class="drawer-section" aria-label="Story quests">
+          <div class="drawer-heading"><span class="eyebrow">QUESTS</span><span id="quest-gate-note" class="drawer-note" hidden>Rift Gate locked</span></div>
+          <p id="quest-desc" class="station-desc" hidden></p>
           <div id="quest-list" class="quest-list"></div>
         </section>
       </div>
 
       <div id="tab-slayer" class="drawer-panel" data-panel="slayer" hidden>
         <section class="drawer-section" aria-label="Slayer tasks">
-          <div class="drawer-heading"><span class="eyebrow">SLAYER MASTER</span><span class="drawer-note">Sylvan Ranger Camp</span></div>
+          <div class="drawer-heading"><span class="eyebrow">SLAYER MASTER</span><span class="drawer-note">Vespera · Whispering Woods East</span></div>
           <p id="slayer-desc" class="station-desc"></p>
           <div id="slayer-card" class="slayer-card"></div>
           <button id="slayer-claim" class="btn btn-primary btn-block slayer-claim" type="button" tabindex="-1">Claim reward</button>
@@ -448,6 +626,15 @@
         <section class="drawer-section" aria-label="Gathering milestones">
           <div class="drawer-heading"><span class="eyebrow">WORLD MILESTONES</span><span class="drawer-note">Counted for the whole party</span></div>
           <div id="bounty-milestones" class="bounty-list"></div>
+        </section>
+        <section class="drawer-section" aria-label="Repeatable co-op bounties">
+          <div class="drawer-heading"><span class="eyebrow">REPEATABLE CO-OP BOUNTIES</span><span id="bounty-renown-count" class="drawer-note">0 Renown Marks · 0 Crystals</span></div>
+          <p id="bounty-titles" class="station-desc"></p>
+          <div id="bounty-repeatables" class="bounty-list"></div>
+        </section>
+        <section class="drawer-section" aria-label="Renown exchange">
+          <div class="drawer-heading"><span class="eyebrow">RENOWN EXCHANGE · COSMETIC CAPES &amp; TITLES</span><span class="drawer-note">Spend Renown Marks</span></div>
+          <div id="bounty-renown" class="shop-list"></div>
         </section>
       </div>
     </aside>
@@ -492,6 +679,13 @@
           </svg>
           <span>BLOCK</span>
         </button>
+        <button id="btn-dodge" class="touch-btn touch-dodge" type="button" tabindex="-1" aria-label="Dodge Roll (25 Stamina)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 17c3-5 6.5-8 12-8M14 5l4 4-5 3" />
+            <path d="M4 12c2.4-1.5 4.6-1.5 6.5 0" />
+          </svg>
+          <span>DODGE</span>
+        </button>
         <button id="btn-ration" class="touch-btn touch-ration" type="button" tabindex="-1" aria-label="Eat best food">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 14c0-4.4 3.1-8 7-8s7 3.6 7 8c0 2.6-1.4 4.5-3 5.5H8c-1.6-1-3-2.9-3-5.5Z" />
@@ -521,19 +715,45 @@
       <div class="landing-content creator-shell">
         <header class="brand creator-brand">
           <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 64 64" fill="none">
-              <path d="M34 6c2.8 8.7 12.5 13.2 12.5 25.3 0 11.5-7.7 19.2-14.5 19.2s-14.5-6.7-14.5-18c0-6 2.8-10.2 6-14.2.8 4.2 2.7 6.4 5 7.4C27.4 17 29.5 10.5 34 6Z" fill="url(#flameGrad)" />
-              <path d="M32.5 32.5c2 4 5.4 5.6 5.4 10.5 0 5-3.1 8.2-5.7 8.2s-6-3.2-6-8.2c0-4.2 3.2-6.6 6.3-10.5Z" fill="#fff0bc" />
+            <svg class="visor-shield" viewBox="0 0 128 144" fill="none">
               <defs>
-                <linearGradient id="flameGrad" x1="20" y1="8" x2="44" y2="52" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#ffd36e" /><stop offset=".55" stop-color="#ff9a3d" /><stop offset="1" stop-color="#f0622d" />
+                <linearGradient id="vsFrameA" x1="18" y1="8" x2="112" y2="138" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#d9e0e6"/><stop offset=".24" stop-color="#9aa3ad"/><stop offset=".52" stop-color="#56606a"/><stop offset=".76" stop-color="#8a949e"/><stop offset="1" stop-color="#3b424b"/>
                 </linearGradient>
+                <linearGradient id="vsFaceA" x1="24" y1="28" x2="102" y2="124" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#959da6"/><stop offset=".38" stop-color="#6c747e"/><stop offset=".62" stop-color="#454d57"/><stop offset="1" stop-color="#2b323a"/>
+                </linearGradient>
+                <linearGradient id="vsVisorA" x1="34" y1="63" x2="94" y2="74" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#27c3ee"/><stop offset=".18" stop-color="#7eeeff"/><stop offset=".5" stop-color="#f2feff"/><stop offset=".82" stop-color="#7cecff"/><stop offset="1" stop-color="#1fb8e4"/>
+                </linearGradient>
+                <filter id="vsGlowA" x="-40%" y="-120%" width="180%" height="340%">
+                  <feGaussianBlur stdDeviation="3"/>
+                </filter>
               </defs>
+              <path d="M64 5.5 117.5 29.5V73c0 25-21.4 45.9-53.5 65.5C31.9 118.9 10.5 98 10.5 73V29.5L64 5.5Z" fill="url(#vsFrameA)" stroke="#2c333b" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M64 8.8 114.2 31.1v41.7c0 22.9-19.2 42.8-50.2 61.8" fill="none" stroke="#eef3f7" stroke-opacity=".48" stroke-width="1.3" stroke-linecap="round"/>
+              <path d="M64 8.8 13.8 31.1v41.7c0 15.9 9.1 29.9 22.9 42.1" fill="none" stroke="#f5f8fa" stroke-opacity=".36" stroke-width="1.2" stroke-linecap="round"/>
+              <path d="M64 21.5 106 40.2v32.4c0 19.4-16.6 37.1-42 52.3-25.4-15.2-42-32.9-42-52.3V40.2L64 21.5Z" fill="url(#vsFaceA)" stroke="#1b2128" stroke-width="2.4" stroke-linejoin="round"/>
+              <path d="M64 21.5 106 40.2v32.4c0 19.4-16.6 37.1-42 52.3V21.5Z" fill="#0a1016" opacity=".29"/>
+              <path d="M64 24.5 103.2 41.7v30.9c0 17.6-14.8 34-39.2 48.5V24.5Z" fill="none" stroke="#d5dde4" stroke-opacity=".12" stroke-width="1"/>
+              <path d="M64 22v37M64 82v43" stroke="#b7c1ca" stroke-opacity=".25" stroke-width="1.1"/>
+              <path d="M52.5 26v10L64 45.5 75.5 36V26" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+              <path d="M43 29.8v18.4l8.6 6.6M85 29.8v18.4l-8.6 6.6" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+              <path d="M53.5 26.4v9.2L64 44l10.5-8.4v-9.2" stroke="#c2cbd3" stroke-opacity=".24" stroke-width=".8"/>
+              <path d="M33.4 77.5v8.7l8.8 6.6v8.3l8.6 6.1M44.6 82.8v8.6l6.4 4.5" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+              <path d="M94.6 77.5v8.7l-8.8 6.6v8.3l-8.6 6.1M83.4 82.8v8.6l-6.4 4.5" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+              <path d="M52.5 82.3v11.4L64 101.9l11.5-8.2V82.3" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+              <path d="M83.4 49.5l4.3-3.9v-4.7l3.3-3.3h2.2" stroke="#66e9ff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="94.4" cy="37.6" r="1.25" fill="#b9f7ff"/>
+              <path d="M30 56.5 64 63.5l34-7 3.2 14.8L64 82.6 26.8 71.3 30 56.5Z" fill="#091217" stroke="#171f27" stroke-width="2" stroke-linejoin="round"/>
+              <path class="visor-glow" d="M35 62.2 64 68.6l29-6.4-1.8 7.2L64 78.4l-27.2-9-1.8-7.2Z" fill="#3cd8ff" filter="url(#vsGlowA)" opacity=".85"/>
+              <path d="M35 61.6 64 68l29-6.4-1.8 7.3L64 78.3l-27.2-9L35 61.6Z" fill="url(#vsVisorA)" stroke="#d9fbff" stroke-width=".7" stroke-linejoin="round"/>
+              <path class="visor-core" d="M39.5 64.8 64 69.9l24.5-5.1v3.7L64 75.7l-24.5-7.1v-3.8Z" fill="#f6feff" opacity=".78"/>
             </svg>
           </div>
           <div class="brand-copy">
             <h1>Wayward Reach</h1>
-            <p class="tagline">One shared wild. Light the fire. Gather your party.</p>
+            <p class="tagline">One shared wild. Raise your shield. Gather your party.</p>
           </div>
         </header>
         <p id="landing-sub" class="landing-sub">Sign in to load your saved hero and join the shared open world, or play offline as a guest.</p>
@@ -565,7 +785,7 @@
           <label for="callsign">Character Name</label>
           <div class="callsign-input">
             <input id="callsign" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Wanderer" aria-label="Character name" />
-            <button id="random-name" class="dice-btn" type="button" aria-label="Random character name" title="Random name">
+            <button id="random-name" class="dice-btn" type="button" aria-label="Random character name">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="4" y="4" width="16" height="16" rx="4" /><circle cx="8.6" cy="8.6" r="1" fill="currentColor" stroke="none" /><circle cx="15.4" cy="15.4" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="15.4" cy="8.6" r="1" fill="currentColor" stroke="none" /><circle cx="8.6" cy="15.4" r="1" fill="currentColor" stroke="none" />
               </svg>
@@ -576,39 +796,35 @@
         <section class="creator-panel landing-creator" id="creator-panel" data-creator-panel aria-label="Customize Character" hidden>
           <div class="creator-grid">
             <div class="character-stage" id="character-stage" role="img" aria-label="Live 3D character preview. Drag to spin.">
-              <div id="creator-pill" class="creator-pill" role="status" aria-live="polite" data-creator-pill>
-                <i class="creator-chip" id="creator-pill-chip" aria-hidden="true"></i>
-                <b id="creator-pill-text">Skin • Warm</b>
-              </div>
               <div class="stage-hint" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6" /><path d="M17.5 3v3.5H14M6.5 21v-3.5H10" /></svg>
                 <span>Drag to spin</span>
               </div>
             </div>
             <div class="creator-row" data-creator-row="skin">
-              <button type="button" class="creator-arrow" data-creator-arrow="skin" data-dir="-1" aria-label="Previous Skin Tone">&lt;</button>
-              <span class="cc-row-label">Skin</span>
-              <button type="button" class="creator-arrow" data-creator-arrow="skin" data-dir="1" aria-label="Next Skin Tone">&gt;</button>
-            </div>
-            <div class="creator-row" data-creator-row="hairStyle">
-              <button type="button" class="creator-arrow" data-creator-arrow="hairStyle" data-dir="-1" aria-label="Previous Hair Style">&lt;</button>
-              <span class="cc-row-label">Hair</span>
-              <button type="button" class="creator-arrow" data-creator-arrow="hairStyle" data-dir="1" aria-label="Next Hair Style">&gt;</button>
+              <button type="button" class="creator-arrow" data-creator-arrow="skin" data-dir="-1" aria-label="Previous Skin">&lt;</button>
+              <div class="creator-choice"><span class="cc-row-label">Skin</span><span class="creator-value"><i class="creator-chip" data-creator-chip="skin" aria-hidden="true"></i><b data-creator-text="skin">Fair</b></span></div>
+              <button type="button" class="creator-arrow" data-creator-arrow="skin" data-dir="1" aria-label="Next Skin">&gt;</button>
             </div>
             <div class="creator-row" data-creator-row="hairColor">
               <button type="button" class="creator-arrow" data-creator-arrow="hairColor" data-dir="-1" aria-label="Previous Hair Color">&lt;</button>
-              <span class="cc-row-label">Color</span>
+              <div class="creator-choice"><span class="cc-row-label">Hair Color</span><span class="creator-value"><i class="creator-chip" data-creator-chip="hairColor" aria-hidden="true"></i><b data-creator-text="hairColor">Chestnut</b></span></div>
               <button type="button" class="creator-arrow" data-creator-arrow="hairColor" data-dir="1" aria-label="Next Hair Color">&gt;</button>
             </div>
+            <div class="creator-row" data-creator-row="shirtStyle">
+              <button type="button" class="creator-arrow" data-creator-arrow="shirtStyle" data-dir="-1" aria-label="Previous Style / Outfit">&lt;</button>
+              <div class="creator-choice"><span class="cc-row-label">Style / Outfit</span><span class="creator-value"><b data-creator-text="shirtStyle">Knight Tunic</b></span></div>
+              <button type="button" class="creator-arrow" data-creator-arrow="shirtStyle" data-dir="1" aria-label="Next Style / Outfit">&gt;</button>
+            </div>
             <div class="creator-row" data-creator-row="shirt">
-              <button type="button" class="creator-arrow" data-creator-arrow="shirt" data-dir="-1" aria-label="Previous Shirt Color">&lt;</button>
-              <span class="cc-row-label">Shirt</span>
-              <button type="button" class="creator-arrow" data-creator-arrow="shirt" data-dir="1" aria-label="Next Shirt Color">&gt;</button>
+              <button type="button" class="creator-arrow" data-creator-arrow="shirt" data-dir="-1" aria-label="Previous Outfit Color">&lt;</button>
+              <div class="creator-choice"><span class="cc-row-label">Outfit Color</span><span class="creator-value"><i class="creator-chip" data-creator-chip="shirt" aria-hidden="true"></i><b data-creator-text="shirt">Forest</b></span></div>
+              <button type="button" class="creator-arrow" data-creator-arrow="shirt" data-dir="1" aria-label="Next Outfit Color">&gt;</button>
             </div>
             <div class="creator-row" data-creator-row="pants">
-              <button type="button" class="creator-arrow" data-creator-arrow="pants" data-dir="-1" aria-label="Previous Pants Color">&lt;</button>
-              <span class="cc-row-label">Pants</span>
-              <button type="button" class="creator-arrow" data-creator-arrow="pants" data-dir="1" aria-label="Next Pants Color">&gt;</button>
+              <button type="button" class="creator-arrow" data-creator-arrow="pants" data-dir="-1" aria-label="Previous Pants / Trim Color">&lt;</button>
+              <div class="creator-choice"><span class="cc-row-label">Pants / Trim Color</span><span class="creator-value"><i class="creator-chip" data-creator-chip="pants" aria-hidden="true"></i><b data-creator-text="pants">Charcoal</b></span></div>
+              <button type="button" class="creator-arrow" data-creator-arrow="pants" data-dir="1" aria-label="Next Pants / Trim Color">&gt;</button>
             </div>
           </div>
         </section>
@@ -620,30 +836,86 @@
           <span id="enter-world-text">Enter World</span>
         </button>
 
-        <footer id="landing-footer" class="landing-footer creator-footer">
-          <span>Seed 74421</span><span class="dot-sep">•</span><span>280×280 open world</span><span class="dot-sep">•</span><span>7 regions · 6 bosses · PvP Wilderness</span><span class="dot-sep">•</span><span>Shared world · unlimited players</span>
-        </footer>
       </div>
     </main>
+
+    <!-- ============================== NPC DIALOGUE MODAL ============================== -->
+    <div id="dialogue-overlay" class="dialogue-overlay" hidden>
+      <div class="dialogue-modal" role="dialog" aria-modal="true" aria-labelledby="dialogue-name">
+        <div class="dialogue-main">
+          <aside class="dialogue-portrait-column">
+            <div id="dialogue-portrait" class="dialogue-portrait" aria-hidden="true"><span id="dialogue-portrait-initial">A</span></div>
+          </aside>
+          <div class="dialogue-content">
+            <header class="dialogue-header">
+              <div class="dialogue-title">
+                <span id="dialogue-role" class="eyebrow dialogue-role">Mayor of Emberwood</span>
+                <h2 id="dialogue-name" class="dialogue-name">Mayor Aldric</h2>
+              </div>
+              <button id="dialogue-close-x" class="dialogue-close-x" type="button" aria-label="Close dialogue">×</button>
+            </header>
+            <div class="dialogue-body">
+              <p id="dialogue-text" class="dialogue-text"></p>
+              <div id="dialogue-quest" class="dialogue-quest" hidden>
+                <div class="dialogue-quest-head">
+                  <span id="dialogue-act" class="dialogue-act">Act I</span>
+                  <strong id="dialogue-quest-name"></strong>
+                  <span id="dialogue-quest-state" class="quest-badge"></span>
+                </div>
+                <ul id="dialogue-objectives" class="dialogue-objectives"></ul>
+                <div id="dialogue-rewards" class="dialogue-rewards"></div>
+              </div>
+            </div>
+            <footer id="dialogue-actions" class="dialogue-actions"></footer>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ============================== EXTRAS ============================== -->
     <div id="toast" class="toast" role="status" hidden></div>
 
     <div id="boot-screen" class="boot-screen">
       <div class="boot-inner">
-        <div class="boot-flame" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="none">
-            <path d="M34 6c2.8 8.7 12.5 13.2 12.5 25.3 0 11.5-7.7 19.2-14.5 19.2s-14.5-6.7-14.5-18c0-6 2.8-10.2 6-14.2.8 4.2 2.7 6.4 5 7.4C27.4 17 29.5 10.5 34 6Z" fill="url(#flameGradBoot)" />
-            <path d="M32.5 32.5c2 4 5.4 5.6 5.4 10.5 0 5-3.1 8.2-5.7 8.2s-6-3.2-6-8.2c0-4.2 3.2-6.6 6.3-10.5Z" fill="#fff0bc" />
+        <div class="boot-logo" aria-hidden="true">
+          <svg class="visor-shield" viewBox="0 0 128 144" fill="none">
             <defs>
-              <linearGradient id="flameGradBoot" x1="20" y1="8" x2="44" y2="52" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#ffd36e" /><stop offset=".55" stop-color="#ff9a3d" /><stop offset="1" stop-color="#f0622d" />
+              <linearGradient id="vsFrameB" x1="18" y1="8" x2="112" y2="138" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#d9e0e6"/><stop offset=".24" stop-color="#9aa3ad"/><stop offset=".52" stop-color="#56606a"/><stop offset=".76" stop-color="#8a949e"/><stop offset="1" stop-color="#3b424b"/>
               </linearGradient>
+              <linearGradient id="vsFaceB" x1="24" y1="28" x2="102" y2="124" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#959da6"/><stop offset=".38" stop-color="#6c747e"/><stop offset=".62" stop-color="#454d57"/><stop offset="1" stop-color="#2b323a"/>
+              </linearGradient>
+              <linearGradient id="vsVisorB" x1="34" y1="63" x2="94" y2="74" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#27c3ee"/><stop offset=".18" stop-color="#7eeeff"/><stop offset=".5" stop-color="#f2feff"/><stop offset=".82" stop-color="#7cecff"/><stop offset="1" stop-color="#1fb8e4"/>
+              </linearGradient>
+              <filter id="vsGlowB" x="-40%" y="-120%" width="180%" height="340%">
+                <feGaussianBlur stdDeviation="3"/>
+              </filter>
             </defs>
+            <path d="M64 5.5 117.5 29.5V73c0 25-21.4 45.9-53.5 65.5C31.9 118.9 10.5 98 10.5 73V29.5L64 5.5Z" fill="url(#vsFrameB)" stroke="#2c333b" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M64 8.8 114.2 31.1v41.7c0 22.9-19.2 42.8-50.2 61.8" fill="none" stroke="#eef3f7" stroke-opacity=".48" stroke-width="1.3" stroke-linecap="round"/>
+            <path d="M64 8.8 13.8 31.1v41.7c0 15.9 9.1 29.9 22.9 42.1" fill="none" stroke="#f5f8fa" stroke-opacity=".36" stroke-width="1.2" stroke-linecap="round"/>
+            <path d="M64 21.5 106 40.2v32.4c0 19.4-16.6 37.1-42 52.3-25.4-15.2-42-32.9-42-52.3V40.2L64 21.5Z" fill="url(#vsFaceB)" stroke="#1b2128" stroke-width="2.4" stroke-linejoin="round"/>
+            <path d="M64 21.5 106 40.2v32.4c0 19.4-16.6 37.1-42 52.3V21.5Z" fill="#0a1016" opacity=".29"/>
+            <path d="M64 24.5 103.2 41.7v30.9c0 17.6-14.8 34-39.2 48.5V24.5Z" fill="none" stroke="#d5dde4" stroke-opacity=".12" stroke-width="1"/>
+            <path d="M64 22v37M64 82v43" stroke="#b7c1ca" stroke-opacity=".25" stroke-width="1.1"/>
+            <path d="M52.5 26v10L64 45.5 75.5 36V26" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M43 29.8v18.4l8.6 6.6M85 29.8v18.4l-8.6 6.6" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M53.5 26.4v9.2L64 44l10.5-8.4v-9.2" stroke="#c2cbd3" stroke-opacity=".24" stroke-width=".8"/>
+            <path d="M33.4 77.5v8.7l8.8 6.6v8.3l8.6 6.1M44.6 82.8v8.6l6.4 4.5" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M94.6 77.5v8.7l-8.8 6.6v8.3l-8.6 6.1M83.4 82.8v8.6l-6.4 4.5" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M52.5 82.3v11.4L64 101.9l11.5-8.2V82.3" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M83.4 49.5l4.3-3.9v-4.7l3.3-3.3h2.2" stroke="#66e9ff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="94.4" cy="37.6" r="1.25" fill="#b9f7ff"/>
+            <path d="M30 56.5 64 63.5l34-7 3.2 14.8L64 82.6 26.8 71.3 30 56.5Z" fill="#091217" stroke="#171f27" stroke-width="2" stroke-linejoin="round"/>
+            <path class="visor-glow" d="M35 62.2 64 68.6l29-6.4-1.8 7.2L64 78.4l-27.2-9-1.8-7.2Z" fill="#3cd8ff" filter="url(#vsGlowB)" opacity=".85"/>
+            <path d="M35 61.6 64 68l29-6.4-1.8 7.3L64 78.3l-27.2-9L35 61.6Z" fill="url(#vsVisorB)" stroke="#d9fbff" stroke-width=".7" stroke-linejoin="round"/>
+            <path class="visor-core" d="M39.5 64.8 64 69.9l24.5-5.1v3.7L64 75.7l-24.5-7.1v-3.8Z" fill="#f6feff" opacity=".78"/>
           </svg>
         </div>
-        <p class="eyebrow">WAYWARD REACH</p>
-        <p class="boot-text">Kindling the campfire…</p>
+        <p class="boot-wordmark">Wayward Reach</p>
+        <p class="boot-text">Raising the visor shield…</p>
       </div>
     </div>
 

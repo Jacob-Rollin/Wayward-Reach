@@ -26,6 +26,7 @@ export interface SaveData {
   upgrades?: Upgrades;
   counters?: PartyCounters;
   shortcut_unlocked?: boolean;
+  rift_unlocked?: boolean;
 }
 
 export type SaveCheckpoint = 'bank' | 'level-up' | 'boss' | 'pvp-death';

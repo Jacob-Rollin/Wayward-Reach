@@ -3,8 +3,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   ARCHWAYS,
   BOSS_DEFS,
+  CALDERA_CLEARING,
   CAMPFIRE,
   COBBLE_SPOKES,
+  DWARF_CAMPFIRE_POS,
+  DWARF_COURTYARD,
+  DUNGEON_STATION_IDS,
   ENEMY_SPAWNS,
   FACTION_BUILDINGS,
   FISHING_SPOTS,
@@ -13,19 +17,33 @@ import {
   GUILD_YARD,
   MAP_HALF,
   MAP_SEED,
+  NAMED_NPCS,
+  NAMED_NPC_BY_STATION,
   PASTURE,
+  PASTURE_SOUTH_Z,
+  PASTURE_BALE_RADIUS,
+  PASTURE_BALES_NORTH,
+  PASTURE_MEADOW_TROUGH,
+  PASTURE_SHELTER,
+  PLAZA_RADIUS,
   RESOURCE_RESPAWN_MS,
   ROADS,
   SPAWN_POINTS,
   SHORTCUT_GATE,
+  SUNVALE,
   STATIONS,
+  villageStreetLampSpots,
   STATION_BY_ID,
   VILLAGE_BUILDINGS,
   VILLAGE_CENTER,
   VILLAGE_STATION_IDS,
+  WAYSTATION_HITCH_POS,
+  WAYSTATION_PULLOFF_POS,
   WILDERNESS_CENTER,
   WILDERNESS_RADIUS,
   ZONES,
+  insideBuildingBounds,
+  isInsideEnterableBuilding,
   type BuildingDef,
   type CircleCollider,
   type FishingSpotDef,
@@ -54,6 +72,9 @@ import {
   type TreeKind,
   type Upgrades,
 } from './progression';
+import { DUNGEON_BY_ID, dungeonWalkable, type DungeonId, type DungeonRunMode } from './dungeons';
+import { ROBOT_BOUNDS } from './robotLayout';
+import { createRobotWorldScene, type RobotScene } from './robotWorld';
 import { gameMaterial, shadowMesh } from './Character';
 import { Enemy } from './Enemy';
 import { Boss } from './Boss';
@@ -74,21 +95,34 @@ import {
   ZONE_MAP_COLORS,
   type MapSquareDefinition,
 } from '../world/chunks/mapSquareData';
-import { StaticGeometryBuilder } from '../engine/StaticGeometryBuilder';
+import { StaticGeometryBuilder, staticWindUniform } from '../engine/StaticGeometryBuilder';
 import { InstancedBatchManager } from '../engine/InstancedBatchManager';
-import { LivestockHerd, type LivestockAnimal } from './Livestock';
-
-import { createWorldMaterials } from '../world/materials';
-import type { WorldBuilderThis } from '../world/builders/context';
-import { distanceToWater, dockPlacement, inWaterAt, isOnBridge, isOnDock, RIVER_SAMPLES, WATER_BODIES } from '../world/terrain';
-import { CONTACT_SHADOW_Y, DOCK_Y, FLOOR_Y, GROUND_OVERLAY_OFFSET, ROAD_Y, WATER_Y } from '../world/groundLayers';
+import { GLTF_URLS, bakedPropGeometry, bakedTreeParts, type GltfKey } from '../engine/GltfLibrary';
 import {
-  getCobbleTexture,
+  TREE_PROP_HEIGHT_RANGE,
+  fitPropScale,
+  propGeometryHeight,
+} from '../engine/propGeometry';
+import { LivestockHerd, type LivestockAnimal } from './Livestock';
+import { WildlifeHerd } from './Wildlife';
+
+import { createWorldMaterials, type WorldSharedMaterials } from '../world/materials';
+import type { WorldBuilderThis } from '../world/builders/context';
+import { distanceToWater, dockPlacement, getTerrainHeight, inWaterAt, isOnBridge, isOnDock, RIVER_SAMPLES, terrainSurfaceY, WATER_BODIES } from '../world/terrain';
+import { getQuarrySlateBumpTexture, getQuarrySlateTexture, getBarkTexture, getLeafTexture, getBarkBumpTexture, getLeafBumpTexture } from '../world/surfaceTextures';
+import { composePaintedGeometry, paintedPropMaterial } from '../world/propKit';
+import { APRON_Y, CONTACT_SHADOW_Y, DOCK_Y, FLOOR_Y, GROUND_OVERLAY_OFFSET, LAKE_WATER_Y, ROAD_Y, WATER_Y } from '../world/groundLayers';
+import {
   getGrassTexture,
   getRoadTexture,
 } from '../world/textures';
 import { loadGraphicsQuality, type GraphicsQuality } from './graphicsQuality';
 import { getBlobShadowGeometry, getBlobShadowMaterial } from '../engine/ContactShadow';
+import { applyGroundMacroVariation, applyRoadEdgeFeather, applyRockRoadEdgeFeather } from '../engine/materialNoise';
+import { auditNaturalMaterials } from '../engine/materialAudit';
+import { applyPbrToMaterial, getPbrTexture } from '../world/pbrTextures';
+import { buildBorderDressing } from '../world/builders/groundDressing';
+import { ensureRockBoxUV } from '../world/builders/util';
 import {
   roadControlLength,
   buildLandmass,
@@ -99,6 +133,9 @@ import {
   buildStrip,
   buildRoads,
   buildCobblePlaza,
+  createPlazaCobbleMaterial,
+  PLAZA_COBBLE_COLORS,
+  PLAZA_COBBLE_UV_DIV,
   clusterCenter,
   distanceToAnyRoad,
   buildGrassAndFlowers,
@@ -110,21 +147,40 @@ import {
   buildAnvilProp,
   buildHearthProp,
   buildAlchemyProp,
-  buildBankChestProp,
   buildQuestGiverProp,
   buildStoreProp,
   buildBountyBoardProp,
+  buildMasteryStallProp,
+  buildNamedNpcProp,
+  attachNamedNpcGltf,
+  addNamedNpcFallbackFigure,
+  attachUnitK9Gltf,
   buildVillageLamps,
-  buildDwarfHall,
-  buildDwarfStore,
+  buildVillageWell,
+  buildRangerBankBooth,
+  addSparkSource,
   buildTreehouse,
 } from '../world/builders/structures';
+import { addHearthFire, buildCampfirePrefab } from '../world/builders/campfirePrefab';
+import { addAssetPropMesh, addKaykitModelMesh } from '../world/builders/assetPropKit';
+import { buildEnterableBuilding, updateEnterableRoofs, type EnterableRoofEntry, type EnterableKind } from '../world/builders/enterable';
+import { buildBiomeFoliage, updateBiomeFoliageWind } from '../world/builders/biomeFoliage';
+import { buildDungeons, buildDungeonEntrances, updateDungeonTorches } from '../world/builders/dungeons';
+import { buildAtlasLandmarks } from '../world/builders/landmarks';
+import { buildSunvaleFarmWorld, sunvaleSheepList, sunvaleSpinningWheelRotor, updateSunvaleBarnRoof, type SunvaleSheep } from '../world/builders/sunvaleFarm';
+import { buildFrontierRegions, updateFrontierLivestock } from '../world/builders/frontierRegions';
+import { StoryPropSystem, buildStoryProps } from '../world/builders/storyProps';
+import { buildRoadsideShacks, insideRoadsideShackFootprint } from '../world/builders/roadsideShacks';
+import { buildFinalStoryProps, updateFinalStoryMotion } from '../world/builders/finalStory';
 import {
   makeWildernessBannerTexture,
   buildWildernessBorder,
   buildArchways,
   buildFireflies,
+  updateAmbientParticles,
 } from '../world/builders/features';
+
+const ROBOT_ENEMY_KINDS = new Set(['scoutDrone', 'dormantMech', 'cyberHound', 'shieldBot', 'assaultMech', 'eliteAssaultMech', 'laserDrone', 'defenseTurret']);
 
 export type { WorldChunk } from '../world/chunks/chunkGrid';
 export type { ResourceKind, WorldLayout } from '../world/chunks/resourceLayout';
@@ -170,6 +226,8 @@ const INSTANCE_CULL_RADIUS = 40;
 const INSTANCE_CULL_SQ = INSTANCE_CULL_RADIUS * INSTANCE_CULL_RADIUS;
 const SIM_INTERVAL_MS = 150;
 const SIM_STEP = SIM_INTERVAL_MS / 1000;
+const CONTACT_SHADOW_CAPACITY = 640;
+const CONTACT_SHADOW_RANGE_SQ = 70 * 70;
 const COLLIDER_CELL = 10;
 const COLLIDER_REACH = 8;
 const NODE_CELL = 10;
@@ -222,6 +280,25 @@ export interface GatherResult {
   name: string;
   nodeId: string;
   anchor: THREE.Vector3;
+}
+
+/** Painted campfire or vendor marker that opens an existing station UI. */
+export interface TiledInteractable {
+  id: string;
+  x: number;
+  z: number;
+  station: StationKind;
+  verb: string;
+}
+
+/** Interactive reward chest placed by the Tiled `chest_loot` tile. */
+export interface TiledLootChest {
+  id: string;
+  x: number;
+  z: number;
+  opened: boolean;
+  /** Hides the chest instance after it is opened. */
+  hide: () => void;
 }
 
 export type InteractionTarget =
@@ -285,6 +362,62 @@ export type InteractionTarget =
       boss: null;
       livestock?: LivestockAnimal | null;
       dropId: string;
+    }
+  | {
+      kind: 'chest';
+      verb: string;
+      anchor: THREE.Vector3;
+      distance: number;
+      node: null;
+      blocked: null;
+      station: null;
+      enemy: null;
+      boss: null;
+      livestock?: LivestockAnimal | null;
+      chest: TiledLootChest;
+    }
+  | {
+      kind: 'water';
+      verb: string;
+      anchor: THREE.Vector3;
+      distance: number;
+      node: null;
+      blocked: null;
+      station: null;
+      enemy: null;
+      boss: null;
+      livestock?: LivestockAnimal | null;
+      waterX: number;
+      waterZ: number;
+      waterKind: FishingWaterKind;
+    }
+  | {
+      kind: 'sheep';
+      verb: string;
+      anchor: THREE.Vector3;
+      distance: number;
+      node: null;
+      blocked: null;
+      station: null;
+      enemy: null;
+      boss: null;
+      livestock?: LivestockAnimal | null;
+      sheep: SunvaleSheep;
+      /** True when holding Shears: Interact shears instead of attacking. */
+      shear?: boolean;
+    }
+  | {
+      kind: 'forage';
+      verb: string;
+      anchor: THREE.Vector3;
+      distance: number;
+      node: null;
+      blocked: null;
+      station: null;
+      enemy: null;
+      boss: null;
+      livestock?: LivestockAnimal | null;
+      forage: ForageNode;
     };
 
 export interface WorldUpdateOptions {
@@ -294,6 +427,253 @@ export interface WorldUpdateOptions {
   onBossImpact?: (bossId: BossId, event: BossHitEvent) => void;
   bossTargets?: Array<{ x: number; z: number }>;
   hostBoss?: boolean;
+  playerCombatLevel?: number;
+  lockedEnemy?: Enemy | null;
+  /** Camera position for the localized swaying-grass ring (defaults to playerPos). */
+  cameraPos?: THREE.Vector3;
+  /** Extra pooled contact-shadow emitters (e.g. remote players). */
+  contactEmitters?: Array<{ x: number; z: number; diameter: number }>;
+}
+
+/**
+ * Paints the Ranger Teepee cone texture: hide panels, stitched leather seams,
+ * leather patches and the warm ember-lit triangular entrance opening.
+ * Canvas top is the cone apex, bottom is the base; front (+Z) face spans u 0..1/6.
+ */
+let cachedTeepeeConeTexture: THREE.CanvasTexture | null = null;
+const loggedTreeGlbKeys = new Set<string>();
+function makeTeepeeConeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedTeepeeConeTexture) return cachedTeepeeConeTexture;
+  const W = 1024;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const face = W / 6;
+
+  // Six slightly varied sewn warm buckskin-tan hide panels (#a4784e family).
+  ctx.fillStyle = '#a4784e';
+  ctx.fillRect(0, 0, W, H);
+  const panels = ['#ab7f55', '#9e734a', '#a97d52', '#9c7048', '#b0855a', '#a2764c'];
+  for (let i = 0; i < 6; i++) {
+    ctx.fillStyle = panels[i];
+    ctx.fillRect(i * face, 0, face + 1, H);
+  }
+  const shade = ctx.createLinearGradient(0, 0, 0, H);
+  shade.addColorStop(0, 'rgba(255,225,190,0.12)');
+  shade.addColorStop(0.55, 'rgba(0,0,0,0)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.24)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, W, H);
+
+  // Deterministic hide mottling.
+  let seed = 0x51f15e;
+  const rand = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 170; i++) {
+    const mx = rand() * W;
+    const my = rand() * H;
+    const mw = 12 + rand() * 48;
+    const mh = 5 + rand() * 16;
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(35,18,10,0.10)' : 'rgba(235,205,170,0.07)';
+    ctx.beginPath();
+    ctx.ellipse(mx, my, mw * 0.5, mh * 0.5, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Base hem band with running stitches.
+  ctx.fillStyle = '#5a3c2d';
+  ctx.fillRect(0, H - 26, W, 26);
+  ctx.strokeStyle = '#c7a06c';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 9]);
+  ctx.beginPath();
+  ctx.moveTo(0, H - 21);
+  ctx.lineTo(W, H - 21);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Horizontal upper leather seam with cross stitches.
+  const seamY = H * (1 - 2.86 / 4);
+  ctx.strokeStyle = '#3c281f';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(0, seamY);
+  ctx.lineTo(W, seamY);
+  ctx.stroke();
+  ctx.strokeStyle = '#8a6448';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, seamY - 5);
+  ctx.lineTo(W, seamY - 5);
+  ctx.stroke();
+  ctx.strokeStyle = '#d2ad7a';
+  ctx.lineWidth = 3;
+  for (let x = 14; x < W; x += 36) {
+    ctx.beginPath();
+    ctx.moveTo(x, seamY - 8);
+    ctx.lineTo(x + 12, seamY + 8);
+    ctx.stroke();
+  }
+
+  // Stitched vertical ridge seams along all six cone corners.
+  const drawRidge = (x: number): void => {
+    ctx.strokeStyle = '#3b271e';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+    ctx.strokeStyle = '#886247';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x - 4, 0);
+    ctx.lineTo(x - 4, H);
+    ctx.stroke();
+    ctx.strokeStyle = '#d2ad7a';
+    ctx.lineWidth = 3;
+    for (let y = 24; y < H - 28; y += 46) {
+      ctx.beginPath();
+      ctx.moveTo(x - 11, y);
+      ctx.lineTo(x + 11, y + 7);
+      ctx.stroke();
+    }
+  };
+  for (let k = 0; k <= 6; k++) drawRidge(k * face);
+
+  // Stitched leather patches painted flush on the back and two side faces.
+  const drawPatch = (cx: number, cy: number, w: number, h: number, fill: string): void => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
+    ctx.strokeStyle = '#2e1f18';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
+    ctx.setLineDash([9, 7]);
+    ctx.strokeStyle = '#c7a06c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(cx - w / 2 + 9, cy - h / 2 + 9, w - 18, h - 18);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(40,25,18,0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - h / 2 + 12);
+    ctx.lineTo(cx, cy + h / 2 - 12);
+    ctx.stroke();
+  };
+  drawPatch(W * (7 / 12), H * (1 - 1.05 / 4), 78, 184, '#593c30');
+  drawPatch(W * 0.25, H * (1 - 1.25 / 4), 62, 130, '#5c3f31');
+  drawPatch(W * 0.75, H * (1 - 1.25 / 4), 62, 130, '#5c3f31');
+
+  // Front doorway on the +Z face (u 0..1/6, centre x = W/12).
+  const cx = W / 12;
+  const base = H - 8;
+  const triangle = (half: number, apexY: number): void => {
+    ctx.beginPath();
+    ctx.moveTo(cx - half, base);
+    ctx.lineTo(cx + half, base);
+    ctx.lineTo(cx, apexY);
+    ctx.closePath();
+  };
+  // Outer tan trim triangle.
+  triangle(52, H * (1 - 2.82 / 4));
+  ctx.fillStyle = '#b39564';
+  ctx.fill();
+  ctx.strokeStyle = '#4a3527';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  // Warm ember-lit doorway trim glow along both door edges.
+  ctx.save();
+  ctx.shadowColor = '#ff8a2a';
+  ctx.shadowBlur = 28;
+  ctx.strokeStyle = '#ffb45c';
+  ctx.lineWidth = 8;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 46, base - 4);
+  ctx.lineTo(cx, H * (1 - 2.74 / 4));
+  ctx.lineTo(cx + 46, base - 4);
+  ctx.stroke();
+  ctx.restore();
+  ctx.save();
+  ctx.shadowColor = '#ffd08a';
+  ctx.shadowBlur = 10;
+  ctx.strokeStyle = '#ffe2ad';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 46, base - 4);
+  ctx.lineTo(cx, H * (1 - 2.74 / 4));
+  ctx.lineTo(cx + 46, base - 4);
+  ctx.stroke();
+  ctx.restore();
+  // Trim stitching inside the doorway band.
+  ctx.setLineDash([9, 8]);
+  ctx.strokeStyle = '#5a3d28';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - 40, base - 10);
+  ctx.lineTo(cx, H * (1 - 2.64 / 4));
+  ctx.lineTo(cx + 40, base - 10);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Dark brown flap layer.
+  triangle(37, H * (1 - 2.44 / 4));
+  ctx.fillStyle = '#593c30';
+  ctx.fill();
+  ctx.strokeStyle = '#2e1f18';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.setLineDash([8, 7]);
+  ctx.strokeStyle = '#b49164';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 32, base - 8);
+  ctx.lineTo(cx, H * (1 - 2.36 / 4));
+  ctx.lineTo(cx + 32, base - 8);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Dark triangular entrance opening with a warm ember glow at the threshold.
+  const openApex = H * (1 - 1.96 / 4);
+  triangle(25, openApex);
+  const opening = ctx.createLinearGradient(0, H, 0, openApex);
+  opening.addColorStop(0, '#412416');
+  opening.addColorStop(0.35, '#24150f');
+  opening.addColorStop(1, '#110c0a');
+  ctx.fillStyle = opening;
+  ctx.fill();
+  ctx.strokeStyle = '#1b120e';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.save();
+  triangle(25, openApex);
+  ctx.clip();
+  const ember = ctx.createRadialGradient(cx, base, 2, cx, base, 64);
+  ember.addColorStop(0, 'rgba(255,168,78,0.78)');
+  ember.addColorStop(1, 'rgba(255,120,40,0)');
+  ctx.fillStyle = ember;
+  ctx.fillRect(cx - 64, base - 72, 128, 72);
+  ctx.restore();
+  ctx.save();
+  ctx.shadowColor = '#ff8a2a';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = '#ffc06a';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 30, base - 3);
+  ctx.lineTo(cx + 30, base - 3);
+  ctx.stroke();
+  ctx.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.name = 'RangerTeepeeConeTexture';
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  cachedTeepeeConeTexture = texture;
+  return texture;
 }
 
 function triangleGeometry(points: Array<[number, number, number]>): THREE.BufferGeometry {
@@ -326,16 +706,157 @@ const ZONE_GROUND_COLORS: Record<ZoneId, [number, number, number]> = {
   fen: [0x5c7868, 0x314c48, 0x2a8f8f],
   summit: [0x5c4e47, 0x2b2424, 0xa34a2a],
   wilderness: [0x4d3f42, 0x2b2226, 0x8a3a3a],
+  robot: [0x27323d, 0x1b242d, 0x62e6ff],
 };
+
+import {
+  applyTiledSpawnOverrides,
+  applyTiledStationOverrides,
+  attachTiledWorld,
+  setTiledGatesOpen as applyTiledGatesOpen,
+  tiledResourceLayout,
+} from '../world/tiled/tiledRuntime';
+import type { FishingWaterKind } from './simulation/fishing';
+import type { ForageNode } from './ForageField';
+
+export interface WorldOptions {
+  /**
+   * Builds the raw, unmerged scene graph (one object per building, prop, tree
+   * and rock) without batching, streaming or runtime systems. Used only by the
+   * editable world.glb exporter.
+   */
+  editable?: boolean;
+}
+
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function makeNpcNameplateTexture(name: string, role: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Floating typography only: transparent canvas, no dark rectangular box.
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // Soft dark drop shadow under both lines for high contrast over any biome.
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 3;
+    ctx.font = '700 46px "Trebuchet MS", Georgia, serif';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(22, 16, 8, 0.72)';
+    ctx.strokeText(name, 256, 48, 466);
+    ctx.fillStyle = '#ffe7ae';
+    ctx.fillText(name, 256, 48, 466);
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 2;
+    ctx.font = '600 22px "Trebuchet MS", Arial, sans-serif';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.62)';
+    ctx.strokeText(role, 256, 88, 458);
+    ctx.fillStyle = '#d9e2ef';
+    ctx.fillText(role, 256, 88, 458);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makeNpcMarkerTexture(state: 'available' | 'inprogress' | 'ready' | 'none'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    const glyph = state === 'available' ? '!' : '?';
+    const fill = state === 'available' ? '#ffd24a' : state === 'ready' ? '#5dff7a' : '#d7dde8';
+    const stroke = state === 'available' ? '#7a4b00' : state === 'ready' ? '#0f5a22' : '#4a5568';
+    const glow = state === 'available' ? 'rgba(255, 196, 62, 0.9)' : state === 'ready' ? 'rgba(93, 255, 122, 0.9)' : 'rgba(190, 205, 225, 0.75)';
+    ctx.beginPath();
+    ctx.arc(64, 64, 52, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(14, 17, 24, 0.86)';
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 88px "Trebuchet MS", Georgia, serif';
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 16;
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = stroke;
+    ctx.strokeText(glyph, 64, 70);
+    ctx.fillStyle = fill;
+    ctx.fillText(glyph, 64, 70);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Exact ore names used by the bottom [F] Interact prompt. */
+function orePromptName(tier: OreKind | 'none'): string {
+  switch (tier) {
+    case 'copper': return 'Copper Ore';
+    case 'tin': return 'Tin Ore';
+    case 'iron': return 'Iron Ore';
+    case 'coal': return 'Coal';
+    case 'mithril': return 'Mithril Ore';
+    case 'runite': return 'Runite Ore';
+    case 'titanium': return 'Titanium Ore';
+    case 'aether': return 'Aether Ore';
+    default: return 'Copper Ore';
+  }
+}
+
+/** Exact tree names used by the bottom [F] Interact prompt. */
+function treePromptName(kind: TreeKind | 'none'): string {
+  switch (kind) {
+    case 'normal': return 'Tree';
+    case 'oak': return 'Oak Tree';
+    case 'willow': return 'Willow Tree';
+    case 'birch': return 'Birch Tree';
+    case 'pine': return 'Pine Tree';
+    case 'magic': return 'Magic Tree';
+    case 'yew': return 'Yew Tree';
+    default: return 'Tree';
+  }
+}
 
 export class World {
   readonly scene: THREE.Scene;
   readonly trees: ResourceNode[] = [];
   readonly rocks: ResourceNode[] = [];
-  readonly fishingSpots: ResourceNode[] = [];
+  /** Tiled-painted dungeon reward chests (interactive loot once each). */
+  readonly tiledChests: TiledLootChest[] = [];
+  /** Tiled-painted campfires and vendor counters (open their station UI). */
+  readonly tiledInteractables: TiledInteractable[] = [];
   readonly enemies: Enemy[] = [];
   readonly bosses: Boss[] = [];
   readonly herd = new LivestockHerd();
+  readonly wildlife = new WildlifeHerd();
+  /** Animated GLB props (e.g. the quest NPC) that stay out of the static merge and matrix freeze. */
+  readonly gltfDynamicRoots: THREE.Object3D[] = [];
   readonly bossById = new Map<BossId, Boss>();
   readonly colliders: CircleCollider[] = [];
 
@@ -343,10 +864,31 @@ export class World {
   private readonly allNodes: ResourceNode[] = [];
   private readonly roadSamples: Array<Array<{ x: number; z: number }>> = [];
   private readonly flames: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
+  private readonly fireLights: Array<{ light: THREE.PointLight; base: number; phase: number }> = [];
+  private readonly fireDistanceScratch = new THREE.Vector3();
+  private readonly lanternLightPool: THREE.PointLight[] = [];
+  private lanternPoolPositions: Array<{ x: number; y: number; z: number }> = [];
+  private ambientParticleMesh: THREE.InstancedMesh | null = null;
+  private readonly ambientParticles: Array<{ ax: number; az: number; ay: number; seed: number; speed: number; radius: number; kind: 0 | 1 | 2 }> = [];
+  private readonly ambientParticleDummy = new THREE.Object3D();
   private readonly embers: Array<{ mesh: THREE.Mesh; seed: number; speed: number; radius: number }> = [];
+  private readonly npcMarkerSprites = new Map<string, { sprite: THREE.Sprite; baseY: number; phase: number }>();
+  private readonly npcMarkerMaterials = new Map<string, THREE.SpriteMaterial>();
+  private npcLabelsBuilt = false;
+  private riftGatePortal: THREE.Group | null = null;
+  private riftGateSwirl: THREE.Mesh | null = null;
+  private riftGateLight: THREE.PointLight | null = null;
+  private riftGateOpen = false;
   private readonly interactionAnchor = new THREE.Vector3();
   private lowPower = false;
   private readonly flagPivots: Array<{ pivot: THREE.Group; base: number; phase: number }> = [];
+  private ambientLifeRoot: THREE.Group | null = null;
+  private waterwheelPivot: THREE.Object3D | null = null;
+  private readonly ambientFish: Array<{ fish: THREE.Object3D; ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial; x: number; z: number; dx: number; dz: number; phase: number }> = [];
+  private readonly ambientFlyers: Array<{ node: THREE.Object3D; kind: 'dragonfly' | 'butterfly' | 'bird'; cx: number; cz: number; y: number; radius: number; speed: number; phase: number }> = [];
+  private readonly ambientRuneRings: Array<{ node: THREE.Object3D; speed: number }> = [];
+  private readonly ambientSteamPuffs: Array<{ node: THREE.Mesh; x: number; y: number; z: number; phase: number; rise: number; bubble: boolean }> = [];
+  private reedWindUniform: { value: number } | null = null;
   private readonly totemEyes: THREE.Mesh[] = [];
   private readonly lavaMats: THREE.MeshLambertMaterial[] = [];
   private readonly wildernessSigns: THREE.Mesh[] = [];
@@ -364,13 +906,21 @@ export class World {
   private fireLightBase = 62;
   private flameGroup = new THREE.Group();
   private fireflyPoints!: THREE.Points;
-  private fireflyBase!: Float32Array;
-  private terrainMat!: THREE.MeshBasicMaterial;
-  private overlayMat!: THREE.MeshBasicMaterial;
-  private floorOverlayMat!: THREE.MeshBasicMaterial;
-  private graphicsQuality: GraphicsQuality = 'high';
+  private fireflyVel!: Float32Array;
+  private fireflyLife!: Float32Array;
+  private fireflyMaxLife!: Float32Array;
+  private fireflyPhase!: Float32Array;
+  private fireflyKind!: Uint8Array;
+  private ambientRng!: () => number;
+  private terrainMat!: THREE.MeshLambertMaterial;
+  private overlayMat!: THREE.MeshLambertMaterial;
+  private floorOverlayMat!: THREE.Material;
+  private graphicsQuality: GraphicsQuality = 'ultra';
   private graphicsPrepared = false;
   private readonly lowStaticMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private readonly lowTreeStaticMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  /** Original high-quality material per merged chunk mesh (front vs double-sided). */
+  private readonly staticMergedHi = new Map<THREE.Mesh, THREE.Material>();
   private atlasMaterial: THREE.Material | null = null;
   private readonly staticMergedMeshes: THREE.Mesh[] = [];
   private readonly staticPropMeshes: THREE.Mesh[] = [];
@@ -383,12 +933,18 @@ export class World {
   private readonly grassSlots: Array<{ mesh: THREE.Mesh; start: number; count: number; mainPos: Float32Array }> = [];
   private readonly foamMeshes: THREE.Mesh[] = [];
   private waterMap: THREE.Texture | null = null;
+  private waterHighlightMap: THREE.Texture | null = null;
+  waterTimeUniform: { value: number } | null = null;
   private waterFoamMat: THREE.Material | null = null;
   private waterFoamMap: THREE.Texture | null = null;
-  private roadMat!: THREE.MeshBasicMaterial;
+  private roadMat!: THREE.MeshLambertMaterial;
+  private quarryRoadMat!: THREE.MeshLambertMaterial;
   /** Instanced spark emitters (campfire, blacksmith forge) animated in update(). */
   sparkMesh: THREE.InstancedMesh | null = null;
   sparkOffset = 0;
+  /** Single pooled InstancedMesh of soft ground contact shadows. */
+  private contactShadowMesh: THREE.InstancedMesh | null = null;
+  private readonly contactShadowEmitters: Array<{ x: number; z: number; diameter: number }> = [];
   readonly sparkSources: Array<{
     mesh: THREE.InstancedMesh;
     offset: number;
@@ -404,11 +960,25 @@ export class World {
   }> = [];
   private readonly sparkDummy = new THREE.Object3D();
   private root: THREE.Group;
+  private readonly editable: boolean = false;
   private terrainRoot = new THREE.Group();
   private readonly globalProps = new THREE.Group();
+  /** Four instanced storytelling prop batches, culled by active map square. */
+  private storyPropSystem: StoryPropSystem | null = null;
   readonly chunks: WorldChunk[];
   private readonly chunkGroups: THREE.Group[];
   private readonly chunkStreamer: ChunkStreamer;
+  // Instanced underground chambers live far away (x >= 2000) and stay hidden
+  // while the overworld is active. Enterable building roofs toggle at runtime.
+  private readonly dungeonRoot = new THREE.Group();
+  private dungeonChambers: Partial<Record<DungeonId, THREE.Group>> = {};
+  private activeDungeonId: DungeonId | null = null;
+  private readonly robotRoot = new THREE.Group();
+  private robotGlowMats: THREE.MeshLambertMaterial[] = [];
+  private robotActive = false;
+  enterableRoofs: EnterableRoofEntry[] = [];
+  /** True while the hero stands inside a walk-in building (roof hidden). */
+  playerIndoors = false;
   /** Static per-square data registry keyed by `chunk_x_z`. */
   readonly chunkDefinitions: Record<string, MapSquareDefinition>;
   private readonly instancedBatches = new InstancedBatchManager();
@@ -426,7 +996,17 @@ export class World {
     { chunkIndex: number; rotY: number; scale: number; kind: 'tree' | 'rock'; key: string; base: THREE.Matrix4 }
   >();
   private readonly treeProtos = new Map<string, THREE.BufferGeometry>();
+  private readonly treeTrunkProtos = new Map<string, THREE.BufferGeometry>();
+  private readonly treeTrunkSlots = new Map<ResourceNode, { mesh: THREE.InstancedMesh; index: number; base: THREE.Matrix4 }>();
+  private pendingTreeParts: { trunk: THREE.BufferGeometry | null; leaf: THREE.BufferGeometry | null } | null = null;
   private readonly rockProtos = new Map<string, THREE.BufferGeometry>();
+  private readonly rockCrystalProtos = new Map<string, THREE.BufferGeometry>();
+  private readonly oreCrystalMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private oreRockMaterial: THREE.MeshStandardMaterial | null = null;
+  private oreRubbleMaterial: THREE.MeshStandardMaterial | null = null;
+  private oreRubbleGeometry: THREE.BufferGeometry | null = null;
+  private readonly oreRockSlots = new Map<ResourceNode, { rocks: THREE.InstancedMesh; crystals: THREE.InstancedMesh; rubble: THREE.InstancedMesh; index: number; base: THREE.Matrix4 }>();
+  private readonly rockColliders = new Map<ResourceNode, CircleCollider>();
   private readonly treeProtoAnchor = new Map<string, number>();
   private stumpProto: THREE.BufferGeometry | null = null;
   private rockRubbleProto: THREE.BufferGeometry | null = null;
@@ -444,7 +1024,9 @@ export class World {
     return this.simTickCount;
   }
   private readonly fenceBuckets: Array<{ posts: THREE.Matrix4[]; caps: THREE.Matrix4[]; rails: THREE.Matrix4[] }> = [];
+  private readonly fenceRuns: Array<{ x1: number; z1: number; x2: number; z2: number }> = [];
   private readonly colliderGrid = new Map<number, CircleCollider[]>();
+  private readonly creaturePoint = new THREE.Vector3();
   private colliderMaxRadius = 0;
   private colliderQuery = 0;
   private readonly instDummy = new THREE.Object3D();
@@ -453,78 +1035,93 @@ export class World {
   private readonly resourceSlots = new Map<ResourceNode, ResourceSlot>();
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
-  private shared!: {
-    trunkMat: THREE.MeshLambertMaterial;
-    barkDark: THREE.MeshLambertMaterial;
-    pineMats: THREE.MeshLambertMaterial[];
-    oakMats: THREE.MeshLambertMaterial[];
-    willowMats: THREE.MeshLambertMaterial[];
-    yewMats: THREE.MeshLambertMaterial[];
-    magicMats: THREE.MeshLambertMaterial[];
-    magicBark: THREE.MeshLambertMaterial;
-    stumpTopMat: THREE.MeshLambertMaterial;
-    rockMats: THREE.MeshLambertMaterial[];
-    crystalMats: Record<OreKind, THREE.MeshLambertMaterial>;
-    logMat: THREE.MeshLambertMaterial;
-    plankMats: THREE.MeshLambertMaterial[];
-    stoneMats: THREE.MeshLambertMaterial[];
-    roofSlate: THREE.MeshLambertMaterial;
-    roofThatch: THREE.MeshLambertMaterial;
-    roofShingle: THREE.MeshLambertMaterial;
-    plaster: THREE.MeshLambertMaterial;
-    glowWarm: THREE.MeshLambertMaterial;
-    glowOrange: THREE.MeshLambertMaterial;
-    cobbleMats: THREE.MeshLambertMaterial[];
-  };
+  private shared!: WorldSharedMaterials;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, options: WorldOptions = {}) {
     this.scene = scene;
+    this.editable = options.editable === true;
     this.root = new THREE.Group();
     this.root.name = 'WaywardReachWorld';
     scene.add(this.root);
+    // Tiled map station triggers (the generated baseline matches the config coords).
+    if (!this.editable) applyTiledStationOverrides();
+    // Painted player/enemy/boss spawn tiles override the default spawn layout.
+    if (!this.editable) applyTiledSpawnOverrides();
     this.createMaterials();
     // Ground gets its own textured materials so flat overlays can carry
     // polygonOffset without touching the shared prop shader. All maps are
     // procedural 256x256 CanvasTextures generated once at startup.
     // Large ground planes use unlit Basic materials with the procedural
     // canvas maps and baked vertex tints. No per-pixel lighting on the ground.
-    const grassMap = getGrassTexture();
-    this.terrainMat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      map: grassMap,
-      color: 0xf2f7e8,
-    });
-    this.overlayMat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      map: grassMap,
-      color: 0xf2f7e8,
-      ...GROUND_OVERLAY_OFFSET,
-    });
-    this.roadMat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      map: getRoadTexture(),
-      color: 0xf2eee2,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
-    });
-    this.floorOverlayMat = new THREE.MeshBasicMaterial({
-      color: 0xe8e4d8,
-      map: getCobbleTexture(),
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -8,
-    });
+    const grassMap = getPbrTexture('grassGround') ?? getGrassTexture();
+    const sparseGrassMap = getPbrTexture('sparseGrass') ?? grassMap;
+    const roadMap = getPbrTexture('mudForest') ?? getRoadTexture();
+    // Lambert ground receives the golden-hour sun and its soft shadows; the
+    // injected world-space macro noise breaks up repeating tile patterns.
+    this.terrainMat = applyGroundMacroVariation(
+      new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        map: grassMap,
+        color: 0xd4ee9f,
+      }),
+      { scale: 1, strength: 1, meadow: true, shoreline: true, antiTileGrass: true },
+    );
+    this.overlayMat = applyGroundMacroVariation(
+      new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        map: sparseGrassMap,
+        color: 0xd4ee9f,
+        ...GROUND_OVERLAY_OFFSET,
+      }),
+      { scale: 1.2, strength: 1, meadow: true },
+    );
+    this.roadMat = applyRoadEdgeFeather(
+      applyGroundMacroVariation(
+        new THREE.MeshLambertMaterial({
+          vertexColors: true,
+          map: roadMap,
+          color: 0xe6cca0,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -4,
+        }),
+        { scale: 1.4, strength: 0.9, warmShift: 0.7 },
+      ),
+    );
+    // Quarry / Highland trail: crushed grey slate-gravel tinted cool mountain
+    // stone #949ea8, feathered into the rocky quarry floor instead of meadow.
+    const slateMap = getPbrTexture('riverPebbles') ?? getPbrTexture('paving138Color') ?? getPbrTexture('rockyTerrain') ?? roadMap;
+    this.quarryRoadMat = applyRockRoadEdgeFeather(
+      new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        map: slateMap,
+        color: 0x949ea8,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -4,
+      }),
+      getPbrTexture('rockyTerrain'),
+    );
+    // Shared with the single village plaza disc so doorway aprons use the
+    // exact same cobble atlas, 8x8 repeat, UV divisor and tint.
+    this.floorOverlayMat = createPlazaCobbleMaterial();
     // Shared vertex-colour material for static props and instanced batches.
-    this.staticPropMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    this.staticPropMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
     this.instancedPropMat = this.staticPropMat;
     this.terrainRoot.name = 'GlobalTerrain';
     this.globalProps.name = 'GlobalProps';
     this.root.add(this.terrainRoot, this.globalProps);
-    this.globalProps.add(this.herd.group);
+    this.dungeonRoot.name = 'DungeonRoot';
+    this.dungeonRoot.visible = false;
+    this.root.add(this.dungeonRoot);
+    this.robotRoot.name = 'RobotWorldRoot';
+    this.robotRoot.visible = false;
+    this.root.add(this.robotRoot);
+    if (!this.editable) this.globalProps.add(this.herd.group, this.wildlife.group);
     this.chunkStreamer = new ChunkStreamer(this.root);
     this.chunks = this.chunkStreamer.chunks;
     this.chunkGroups = this.chunkStreamer.groups;
+    this.storyPropSystem = new StoryPropSystem();
     for (let i = 0; i < CHUNK_COUNT; i++) this.fenceBuckets.push({ posts: [], caps: [], rails: [] });
 
     for (const road of ROADS) {
@@ -538,34 +1135,118 @@ export class World {
     this.buildBridges();
     this.buildCliffs();
     this.buildRoads();
-    this.mergeMaterialMeshes(this.overlayMat, 'GroundOverlays', true, -2);
-    this.mergeMaterialMeshes(this.roadMat, 'RoadPaths', true, -2);
-    this.buildGrassAndFlowers();
+    this.buildQuarryGroundOverlay();
+    // Legacy quarry scatter (dark rocks, rubble clusters, floating wall torches) retired.
+    if (!this.editable) this.mergeMaterialMeshes(this.overlayMat, 'GroundOverlays', true, -2);
+    if (!this.editable) this.mergeMaterialMeshes(this.roadMat, 'RoadPaths', true, -2);
+    if (!this.editable)     this.buildGrassAndFlowers();
+    if (!this.editable) {
+      buildBorderDressing.call(this as unknown as WorldBuilderThis);
+    }
     this.buildPasture();
+    this.finalizeFences();
     this.buildVillage();
     this.buildFactionVillages();
     this.buildGuildYard();
+    this.buildSunvaleHomestead();
+    if (!this.editable) buildFrontierRegions.call(this as unknown as WorldBuilderThis);
     this.buildShortcutGate();
     this.buildArchways();
     this.buildBiomeProps();
+    buildBiomeFoliage.call(this as unknown as WorldBuilderThis);
     this.buildRuins();
     this.buildWildernessBorder();
     this.buildBuildingFloors();
+    if (!this.editable) {
+      this.buildRobotWorld();
+    this.buildNpcLabels();
+      this.buildDungeons();
+    }
+    this.buildDungeonEntrances();
+    this.buildCalderaClearing();
+    this.buildAtlasLandmarks();
+    buildStoryProps.call(this as unknown as WorldBuilderThis);
+    buildRoadsideShacks.call(this as unknown as WorldBuilderThis);
+    buildFinalStoryProps.call(this as unknown as WorldBuilderThis);
+    if (!this.editable) this.buildAmbientLife();
+    if (!this.editable) this.buildRiverbankDressing();
 
-    const layout = generateResourceLayout(MAP_SEED);
-    this.chunkDefinitions = buildMapSquareDefinitions(layout);
-    for (const tree of layout.trees) this.buildTree(tree);
-    for (const rock of layout.rocks) this.buildRock(rock);
-    for (const spot of FISHING_SPOTS) this.buildFishSpot(spot);
-    this.mergeNodeVisuals();
+    const layout = this.editable
+      ? generateResourceLayout(MAP_SEED)
+      : (tiledResourceLayout() ?? generateResourceLayout(MAP_SEED));
+    // Final clearance: trees and ore rocks stay at least 5 units from any water
+    // and 4 units clear of every dirt road and bridge deck/railing.
+    const insideBuildingFootprint = (x: number, z: number, margin = 2.5): boolean => {
+      if (insideBuildingBounds(x, z, margin)) return true;
+      if (Math.hypot(x - SUNVALE.barn.x, z - SUNVALE.barn.z) < 4.8 + margin) return true;
+      if (Math.hypot(x - SUNVALE.windmill.x, z - SUNVALE.windmill.z) < 2.8 + margin) return true;
+      return false;
+    };
+    const resourceAllowed = (x: number, z: number): boolean => {
+      if (insideBuildingFootprint(x, z, 2.5)) return false;
+      if (insideRoadsideShackFootprint(x, z, 3.0)) return false;
+      // Strict global dry-land rule: no tree, rock or prop within 5 units of any water.
+      if (distanceToWater(x, z) < 5.0) return false;
+      if (isOnBridge(x, z, 4.0) || isOnDock(x, z, 4.0)) return false;
+      // Keep both fenced pastures (River Island cow/chicken and Sunvale sheep)
+      // completely clear of random rocks and extra trees.
+      if (Math.abs(x - PASTURE.x) < PASTURE.halfW + 0.8 && z > PASTURE.z - PASTURE.halfD - 0.8 && z < PASTURE_SOUTH_Z + 0.8) return false;
+      if (Math.abs(x - SUNVALE.pasture.x) < SUNVALE.pasture.halfW + 0.8 && Math.abs(z - SUNVALE.pasture.z) < SUNVALE.pasture.halfD + 0.8) return false;
+      // Frontier landmarks: Starfall Sanctuary, Mistshore camp/pen, Meadow cow pasture and Highland camp.
+      if (Math.hypot(x + 58, z + 154) < 9.4) return false;
+      if (Math.hypot(x + 102, z - 121) < 4.4) return false;
+      if (Math.hypot(x - 110, z + 50) < 5.8) return false;
+      if (Math.abs(x + 112) < 3.4 && Math.abs(z - 124) < 3.4) return false;
+      if (Math.abs(x + 15) < 11.2 && Math.abs(z - 132) < 8.8) return false;
+      if (this.distanceToAnyRoad(x, z) < 2.25 + 4.0) return false;
+      // Strict unobstructed clearing around the Dragon's Caldera portal and stairs.
+      if (Math.hypot(x - CALDERA_CLEARING.x, z - CALDERA_CLEARING.z) < CALDERA_CLEARING.clearRadius) return false;
+      return true;
+    };
+    const filteredLayout = {
+      trees: layout.trees.filter((tree) => resourceAllowed(tree.x, tree.z)),
+      rocks: layout.rocks.filter((rock) => resourceAllowed(rock.x, rock.z)),
+    };
+    // Pastures stay completely tree-free (fenced enclosures excluded above).
+    // Old Watchtower Ruins grove and mineral outcrops (North-Central Frontier).
+    filteredLayout.trees.push(
+      { id: 'watchtower-yew-1', kind: 'yew', x: 1.8, z: -131.5, scale: 1.0, radius: 0.55, rotation: 0.4, maxHits: 3, variant: 0 },
+      { id: 'watchtower-yew-2', kind: 'yew', x: 16.2, z: -130.5, scale: 0.95, radius: 0.55, rotation: 1.3, maxHits: 3, variant: 1 },
+    );
+    filteredLayout.rocks.push(
+      { id: 'watchtower-iron-1', kind: 'rock', oreTier: 'iron', x: 14.5, z: -118.5, scale: 1.0, radius: 1.05, rotation: 0.2, maxHits: 3, variant: 0 },
+      { id: 'watchtower-iron-2', kind: 'rock', oreTier: 'iron', x: 17.5, z: -122.5, scale: 0.95, radius: 1.05, rotation: 0.8, maxHits: 3, variant: 1 },
+      { id: 'watchtower-copper-1', kind: 'rock', oreTier: 'copper', x: 0.8, z: -118.8, scale: 1.0, radius: 1.05, rotation: 1.1, maxHits: 3, variant: 0 },
+      { id: 'watchtower-copper-2', kind: 'rock', oreTier: 'copper', x: -1.6, z: -122.8, scale: 0.95, radius: 1.05, rotation: 1.8, maxHits: 3, variant: 1 },
+    );
+    this.chunkDefinitions = buildMapSquareDefinitions(filteredLayout);
+    for (const tree of filteredLayout.trees) this.buildTree(tree);
+    for (const rock of filteredLayout.rocks) this.buildRock(rock);
+    // Only the wooden dock scenery stays; fixed fishing-spot nodes are removed.
+    for (const spot of FISHING_SPOTS) if (spot.dock) this.buildDock(spot);
+    if (!this.editable) this.mergeNodeVisuals();
     this.finalizeResourceInstances();
+    this.storyPropSystem?.finalize(this.globalProps);
+    // Editable export: stop here. Everything stays unmerged, unstreamed and
+    // free of runtime-only systems (enemies, bosses, colliders, spark systems).
+    if (this.editable) return;
+    this.setupLanternLights();
+    this.setupAmbientParticles();
+    // Global white-out audit before static merging bakes vertex/material
+    // colours: loaded GLB props and every InstancedMesh pool get natural
+    // bark/granite/meadow fallbacks instead of uninitialized white.
+    auditNaturalMaterials(this.root);
     this.buildContactShadows();
+    this.buildWarmHalos();
     this.partitionStaticIntoChunks();
 
     ENEMY_SPAWNS.forEach((spawn, index) => {
       const enemy = new Enemy(index, spawn);
       this.enemies.push(enemy);
       this.root.add(enemy.root);
+      // Quest-gated robot/sci-fi enemies never spawn until the Iron Lattice
+      // storyline is accepted by the hero.
+      if (ROBOT_ENEMY_KINDS.has(spawn.type)) enemy.root.visible = false;
     });
     for (const def of BOSS_DEFS) {
       const boss = new Boss(def);
@@ -587,6 +1268,8 @@ export class World {
         if (material.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true;
       }
     });
+    attachTiledWorld(this);
+    this.clearCalderaPortalTiledEdits();
     this.buildWaterColliders();
     this.buildColliderGrid();
     this.buildNodeGrid();
@@ -599,7 +1282,7 @@ export class World {
   }
 
   // ---------------------------------------------------------------------------
-  // Sliding 3x3 map-square streaming: modular 70x70 squares named chunk_x_z
+  // Sliding 5x5 chunk window streaming: active map squares named chunk_x_z
   // ---------------------------------------------------------------------------
 
   private chunkIndexAt(x: number, z: number): number {
@@ -608,7 +1291,426 @@ export class World {
 
   /** Slides the 3x3 map-square window around the player (see ChunkStreamer). */
   updateChunks(x: number, z: number): void {
+    if (this.activeDungeonId || this.robotActive) {
+      for (const chunk of this.chunks) {
+        chunk.active = false;
+        chunk.group.visible = false;
+      }
+      this.storyPropSystem?.updateActiveChunks([]);
+      return;
+    }
     this.chunkStreamer.update(x, z);
+    this.storyPropSystem?.updateActiveChunks(this.chunks);
+  }
+
+  get activeDungeon(): DungeonId | null {
+    return this.activeDungeonId;
+  }
+
+  /** Four real point lights are attached each frame to the nearest lantern posts. */
+  private setupLanternLights(): void {
+    this.lanternPoolPositions = this.storyPropSystem ? this.storyPropSystem.lanternPositions.map((p) => ({ ...p })) : [];
+    for (const spot of villageStreetLampSpots()) {
+      this.lanternPoolPositions.push({ x: spot.x, y: getTerrainHeight(spot.x, spot.z), z: spot.z });
+    }
+    for (let i = 0; i < 4; i++) {
+      const light = new THREE.PointLight(0xffaa44, 0, 11, 2);
+      light.name = `PooledLanternLight-${i}`;
+      light.castShadow = false;
+      this.root.add(light);
+      this.lanternLightPool.push(light);
+    }
+  }
+
+  /** Warm embers over fires, golden motes in Whispering Woods and ash sparks on the Summit. */
+  private setupAmbientParticles(): void {
+    const fireAnchors: Array<[number, number, number]> = [
+      [0, 45, 0.4], [-16, 58, 0.6], [16, 32, 0.6], [95.2, 39.4, 0.5], [21, 114, 0.5],
+    ];
+    for (let i = 0; i < fireAnchors.length; i++) {
+      const [x, z, y] = fireAnchors[i];
+      for (let j = 0; j < 5; j++) this.ambientParticles.push({ ax: x, az: z, ay: y, seed: i * 17 + j * 2.3, speed: 0.35 + j * 0.05, radius: 0.55, kind: 0 });
+    }
+    for (let j = 0; j < 42; j++) {
+      const a = j * 2.399 + 0.7;
+      const r = 4 + ((j * 37) % 29);
+      this.ambientParticles.push({ ax: -130 + Math.cos(a) * r, az: 20 + Math.sin(a) * r, ay: 0.7 + (j % 5) * 0.35, seed: j * 1.7, speed: 0.16 + (j % 4) * 0.04, radius: 1.5 + (j % 3) * 0.6, kind: 1 });
+    }
+    for (let j = 0; j < 36; j++) {
+      const a = j * 2.399;
+      const r = 6 + ((j * 41) % 25);
+      this.ambientParticles.push({ ax: -140 + Math.cos(a) * r, az: -140 + Math.sin(a) * r, ay: 0.5 + (j % 4) * 0.4, seed: j * 2.1, speed: 0.32 + (j % 3) * 0.08, radius: 1.2 + (j % 3) * 0.5, kind: 2 });
+    }
+    const geo = new THREE.TetrahedronGeometry(0.055, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, this.ambientParticles.length);
+    mesh.name = 'BiomeAmbientParticles';
+    mesh.frustumCulled = false;
+    const color = new THREE.Color();
+    for (let i = 0; i < this.ambientParticles.length; i++) {
+      const kind = this.ambientParticles[i].kind;
+      color.setHex(kind === 0 ? 0xffa24a : kind === 1 ? 0xffdf7a : 0xd6cec2);
+      mesh.setColorAt(i, color);
+      mesh.setMatrixAt(i, this.zeroMatrix);
+    }
+    mesh.instanceColor!.needsUpdate = true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.root.add(mesh);
+    this.ambientParticleMesh = mesh;
+  }
+
+  private updateAmbientParticles(time: number): void {
+    const mesh = this.ambientParticleMesh;
+    if (!mesh) return;
+    mesh.visible = !this.activeDungeonId && !this.activeRobot;
+    if (!mesh.visible) return;
+    const dummy = this.ambientParticleDummy;
+    for (let i = 0; i < this.ambientParticles.length; i++) {
+      const p = this.ambientParticles[i];
+      const life = p.kind === 0 ? 1.9 : p.kind === 1 ? 4.6 : 2.7;
+      const t = (((time * p.speed + p.seed * 0.31) % life) + life) % life / life;
+      const sway = Math.sin(time * (p.kind === 1 ? 0.8 : 2.4) + p.seed) * p.radius * (0.35 + t * 0.35);
+      dummy.position.set(
+        p.ax + sway,
+        p.kind === 0 ? p.ay + t * 2.7 : p.ay + t * 1.5 + Math.sin(time * 1.4 + p.seed) * 0.2,
+        p.az + Math.cos(time * 0.9 + p.seed * 1.7) * p.radius * 0.5,
+      );
+      const fade = Math.sin(Math.PI * t);
+      dummy.scale.setScalar(Math.max(0.001, fade * (p.kind === 1 ? 1.25 : 1.0)));
+      dummy.rotation.set(time * 1.2 + p.seed, time * 0.9 + p.seed * 2, 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private updateLanternLights(x: number, z: number, time: number): void {
+    if (this.lanternLightPool.length === 0) return;
+    let bestIndex = [-1, -1, -1, -1];
+    let bestDist = [Infinity, Infinity, Infinity, Infinity];
+    for (let i = 0; i < this.lanternPoolPositions.length; i++) {
+      const p = this.lanternPoolPositions[i];
+      const dx = p.x - x;
+      const dz = p.z - z;
+      const d = dx * dx + dz * dz;
+      if (d >= bestDist[3]) continue;
+      let slot = 3;
+      while (slot > 0 && d < bestDist[slot - 1]) {
+        bestDist[slot] = bestDist[slot - 1];
+        bestIndex[slot] = bestIndex[slot - 1];
+        slot -= 1;
+      }
+      bestDist[slot] = d;
+      bestIndex[slot] = i;
+    }
+    for (let k = 0; k < 4; k++) {
+      const light = this.lanternLightPool[k];
+      const p = bestIndex[k] >= 0 ? this.lanternPoolPositions[bestIndex[k]] : null;
+      if (!p) {
+        light.intensity = 0;
+        continue;
+      }
+      const flicker = 0.94 + 0.06 * Math.sin(time * 7.3 + k * 1.9);
+      light.position.set(p.x, p.y + 2.16, p.z);
+      light.intensity = (bestDist[k] < 42 * 42 ? 30 : 0) * flicker;
+    }
+  }
+
+  /** Planar distance to the closest lit campfire, hearth or furnace for WebAudio ambience. */
+  nearestFireDistance(x: number, z: number): number {
+    let best = Infinity;
+    for (const entry of this.fireLights) {
+      entry.light.getWorldPosition(this.fireDistanceScratch);
+      const dx = this.fireDistanceScratch.x - x;
+      const dz = this.fireDistanceScratch.z - z;
+      const d = Math.hypot(dx, dz);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /** Resource nodes near the hero (updated by the 150ms node scan). */
+  get activeNearbyNodes(): ResourceNode[] {
+    return this.nearbyNodes;
+  }
+
+  /**
+   * Switches between the overworld and one instanced dungeon chamber. Chunk
+   * streaming, terrain and global props hide while underground so only the
+   * active chamber renders; the 3x3 chunk window resumes on the surface.
+   */
+  setActiveDungeon(id: DungeonId | null, mode: DungeonRunMode = 'normal'): void {
+    if (this.robotActive) {
+      this.robotActive = false;
+      this.robotRoot.visible = false;
+      this.terrainRoot.visible = true;
+      this.globalProps.visible = true;
+      for (const roof of this.enterableRoofs) roof.roof.visible = true;
+      for (const boss of this.bosses) boss.root.visible = boss.def.region !== 'robot';
+    }
+    if (this.activeDungeonId === id) return;
+    this.activeDungeonId = id;
+    const underground = id !== null;
+    this.dungeonRoot.visible = underground;
+    for (const key of Object.keys(this.dungeonChambers) as DungeonId[]) {
+      const group = this.dungeonChambers[key];
+      if (group) group.visible = underground && key === id;
+    }
+    this.terrainRoot.visible = !underground;
+    this.globalProps.visible = !underground;
+    for (const roof of this.enterableRoofs) roof.roof.visible = !underground;
+    if (underground) {
+      for (const chunk of this.chunks) {
+        chunk.active = false;
+        chunk.group.visible = false;
+      }
+      for (const enemy of this.enemies) enemy.root.visible = false;
+      for (const boss of this.bosses) boss.root.visible = false;
+    }
+    for (const boss of this.bosses) {
+      if (underground) boss.root.visible = DUNGEON_BY_ID[id!].bossId === boss.def.id;
+      else boss.root.visible = boss.def.region !== 'robot';
+    }
+    if (underground) {
+      const def = DUNGEON_BY_ID[id!];
+      const heroic = mode === 'heroic';
+      const hpMult = heroic ? 1.75 : 1;
+      const dmgMult = heroic ? 1.35 : 1;
+      for (const enemy of this.enemies) {
+        const home = enemy.home;
+        if (home.x >= def.bounds.minX - 2 && home.x <= def.bounds.maxX + 2 && home.z >= def.bounds.minZ - 2 && home.z <= def.bounds.maxZ + 2) {
+          enemy.setDifficulty(hpMult, dmgMult);
+        }
+      }
+      for (const boss of this.bosses) {
+        if (boss.def.id === def.bossId) boss.setDifficulty(hpMult);
+        else if (boss.home.x >= 6000) boss.setDifficulty(1);
+      }
+    }
+    if (!underground) {
+      // Restore Normal scaling on all Iron Lattice dungeon enemies and mini-bosses.
+      for (const enemy of this.enemies) if (enemy.home.x >= 5900) enemy.setDifficulty(1, 1);
+      for (const boss of this.bosses) if (boss.home.x >= 5900) boss.setDifficulty(1);
+      for (const chunk of this.chunks) chunk.active = false;
+      this.updateChunks(SPAWN_POINTS[0].x, SPAWN_POINTS[0].z);
+    }
+  }
+
+  get activeRobot(): boolean {
+    return this.robotActive;
+  }
+
+  /** Active once the hero accepts the Iron Lattice / Act III storyline quest. */
+  private robotGateOpen = false;
+
+  setRobotGate(open: boolean): void {
+    if (this.robotGateOpen === open) return;
+    this.robotGateOpen = open;
+    if (!open) {
+      for (const enemy of this.enemies) {
+        if (ROBOT_ENEMY_KINDS.has(enemy.kind)) enemy.root.visible = false;
+      }
+    }
+  }
+
+  private robotEnemyEnabled(): boolean {
+    return this.robotGateOpen || this.robotActive;
+  }
+
+  /** Switches between the overworld and The Iron Lattice (x 5000, z 5000). */
+  setActiveRobotWorld(active: boolean): void {
+    if (this.robotActive === active) return;
+    this.robotActive = active;
+    this.robotRoot.visible = active;
+    this.terrainRoot.visible = !active;
+    this.globalProps.visible = !active;
+    for (const roof of this.enterableRoofs) roof.roof.visible = !active;
+    if (active) {
+      this.activeDungeonId = null;
+      this.dungeonRoot.visible = false;
+      for (const key of Object.keys(this.dungeonChambers) as DungeonId[]) {
+        const group = this.dungeonChambers[key];
+        if (group) group.visible = false;
+      }
+    }
+    for (const chunk of this.chunks) {
+      chunk.active = false;
+      chunk.group.visible = false;
+    }
+    for (const enemy of this.enemies) enemy.root.visible = false;
+    for (const boss of this.bosses) {
+      boss.root.visible = active ? boss.def.region === 'robot' : boss.def.region !== 'robot';
+    }
+  }
+
+  /** Floating nameplates and dynamic quest status markers above the ten named NPCs. */
+  private buildNpcLabels(): void {
+    if (this.npcLabelsBuilt) return;
+    this.npcLabelsBuilt = true;
+    for (const npc of NAMED_NPCS) {
+      const st = STATION_BY_ID.get(npc.station);
+      if (!st) continue;
+      const parent = npc.station === 'tech_vendor' ? this.robotRoot : this.root;
+      const nameTexture = makeNpcNameplateTexture(npc.name, npc.role);
+      const nameMat = new THREE.SpriteMaterial({ map: nameTexture, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false });
+      const plate = new THREE.Sprite(nameMat);
+      plate.name = `NpcNameplate-${npc.station}`;
+      plate.position.set(st.x, npc.anchorY, st.z);
+      plate.scale.set(3.3, 0.82, 1);
+      plate.renderOrder = 19;
+      parent.add(plate);
+
+      const marker = new THREE.Sprite(this.npcMarkerMaterial('available'));
+      marker.name = `NpcMarker-${npc.station}`;
+      // Sit 0.38 units above the floating nameplate text without overlap.
+      const markerBaseY = npc.anchorY + 0.38;
+      marker.position.set(st.x, markerBaseY, st.z);
+      marker.scale.set(0.92, 0.92, 1);
+      marker.renderOrder = 20;
+      marker.visible = false;
+      parent.add(marker);
+      this.npcMarkerSprites.set(npc.station, { sprite: marker, baseY: markerBaseY, phase: Math.random() * TAU });
+    }
+  }
+
+  private npcMarkerMaterial(state: 'available' | 'inprogress' | 'ready' | 'none'): THREE.SpriteMaterial {
+    const cached = this.npcMarkerMaterials.get(state);
+    if (cached) return cached;
+    const texture = makeNpcMarkerTexture(state);
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false });
+    this.npcMarkerMaterials.set(state, material);
+    return material;
+  }
+
+  /** Updates the floating quest marker above each named NPC. */
+  setNpcMarkers(states: Record<string, string>): void {
+    for (const [stationId, entry] of this.npcMarkerSprites) {
+      const raw = states[stationId] ?? 'none';
+      const state: 'available' | 'inprogress' | 'ready' | 'none' =
+        raw === 'available' || raw === 'inprogress' || raw === 'ready' ? raw : 'none';
+      entry.sprite.visible = state !== 'none';
+      if (state === 'none') continue;
+      entry.sprite.material = this.npcMarkerMaterial(state);
+    }
+  }
+
+  /** Opens or closes the purple Dimensional Rift Gate at the Stone Ruins pedestal. */
+  setRiftGateOpen(open: boolean): void {
+    this.riftGateOpen = open;
+    if (this.riftGatePortal) this.riftGatePortal.visible = open;
+    if (this.riftGateLight) this.riftGateLight.intensity = open ? 34 : 0;
+  }
+
+  isRiftGateOpen(): boolean {
+    return this.riftGateOpen;
+  }
+
+  private buildRiftGateProp(group: THREE.Group): void {
+    const stone = this.shared.onyxAltMat;
+    const stoneDark = this.shared.onyxAltMat;
+    const runeMat = gameMaterial(0xb48cff, { emissive: 0x7a3cff, emissiveIntensity: 0.9, roughness: 0.4 });
+    shadowMesh(group, new THREE.CylinderGeometry(1.35, 1.55, 0.2, 12), stoneDark, 0, 0.1, 0);
+    shadowMesh(group, new THREE.CylinderGeometry(0.95, 1.15, 0.2, 12), stone, 0, 0.3, 0);
+    shadowMesh(group, new THREE.TorusGeometry(1.0, 0.075, 6, 20), runeMat, 0, 0.43, 0).rotation.x = Math.PI / 2;
+    for (let i = 0; i < 4; i++) {
+      const angle = i * Math.PI / 2 + Math.PI / 4;
+      const px = Math.cos(angle) * 1.25;
+      const pz = Math.sin(angle) * 1.25;
+      shadowMesh(group, new THREE.BoxGeometry(0.28, 0.78, 0.28), stone, px, 0.6, pz).rotation.y = -angle;
+      shadowMesh(group, new THREE.OctahedronGeometry(0.1, 0), runeMat, px, 1.05, pz).scale.set(0.8, 1.25, 0.8);
+    }
+    const portal = new THREE.Group();
+    portal.position.set(0, 1.45, 0);
+    portal.visible = false;
+    const swirl = new THREE.Mesh(
+      new THREE.CircleGeometry(0.92, 24),
+      new THREE.MeshBasicMaterial({ color: 0x9a5cff, transparent: true, opacity: 0.62, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }),
+    );
+    swirl.name = 'RiftGateSwirl';
+    portal.add(swirl);
+    const ringMat = gameMaterial(0x9a5cff, { emissive: 0x7a3cff, emissiveIntensity: 1.6, roughness: 0.3 });
+    for (const zOff of [-0.04, 0.04]) {
+      const ring = shadowMesh(portal, new THREE.TorusGeometry(1.02, 0.085, 6, 26), ringMat, 0, 0, zOff);
+      ring.rotation.y = Math.PI / 2;
+      ring.rotation.x = Math.PI / 2;
+      ring.rotation.set(0, Math.PI / 2, 0);
+    }
+    const innerRing = shadowMesh(portal, new THREE.TorusGeometry(0.68, 0.045, 5, 22), gameMaterial(0xd0b0ff, { emissive: 0xb48cff, emissiveIntensity: 1.8, roughness: 0.25 }), 0, 0, 0);
+    innerRing.rotation.set(0, Math.PI / 2, 0);
+    const light = new THREE.PointLight(0xa46cff, 0, 16, 1.7);
+    light.position.set(0, 1.5, 0);
+    portal.add(light);
+    group.add(portal);
+    this.riftGatePortal = portal;
+    this.riftGateSwirl = swirl;
+    this.riftGateLight = light;
+    this.riftGateOpen = false;
+  }
+
+  /** Visible carved obsidian-and-limestone Trial Obelisk (1.3 x 1.3 x 3.8, box.min.y = 0). */
+  private buildTrialObeliskProp(group: THREE.Group): void {
+    group.name = 'TrialObelisk';
+    const obsidian = this.shared.onyxMat;
+    const limestone = gameMaterial(0xb9b2a0, { roughness: 0.88 });
+    const runeViolet = gameMaterial(0xb48cff, { emissive: 0x7a3cff, emissiveIntensity: 1.65, roughness: 0.32 });
+    const runeCyan = gameMaterial(0x67e8f9, { emissive: 0x0e7fb5, emissiveIntensity: 1.45, roughness: 0.32 });
+    // Stepped limestone footing and obsidian plinth (bottom exactly at y = 0).
+    shadowMesh(group, new THREE.BoxGeometry(1.3, 0.34, 1.3), limestone, 0, 0.17, 0);
+    shadowMesh(group, new THREE.BoxGeometry(1.14, 0.3, 1.14), obsidian, 0, 0.49, 0);
+    // Tall carved monolith shaft.
+    shadowMesh(group, new THREE.BoxGeometry(0.92, 2.66, 0.92), obsidian, 0, 1.97, 0);
+    // Limestone corner trim and rune column strips on all four faces.
+    for (const side of [-1, 1] as const) {
+      for (const face of [-1, 1] as const) {
+        shadowMesh(group, new THREE.BoxGeometry(0.12, 2.72, 0.12), limestone, side * 0.41, 1.97, face * 0.41);
+        shadowMesh(group, new THREE.BoxGeometry(0.075, 2.1, 0.045), runeViolet, face * 0.18, 1.98, side * 0.471);
+        shadowMesh(group, new THREE.BoxGeometry(0.045, 2.1, 0.075), runeViolet, side * 0.471, 1.98, face * 0.18);
+        for (let i = 0; i < 3; i++) {
+          const y = 1.2 + i * 0.68;
+          shadowMesh(group, new THREE.BoxGeometry(0.24, 0.09, 0.06), runeCyan, -face * 0.08, y, side * 0.476);
+          shadowMesh(group, new THREE.BoxGeometry(0.24, 0.09, 0.06), runeCyan, face * 0.08, y + 0.2, side * 0.476);
+          shadowMesh(group, new THREE.BoxGeometry(0.06, 0.09, 0.24), runeCyan, side * 0.476, y, -face * 0.08);
+          shadowMesh(group, new THREE.BoxGeometry(0.06, 0.09, 0.24), runeCyan, side * 0.476, y + 0.2, face * 0.08);
+        }
+      }
+    }
+    // Limestone cap and glowing pyramidion crown reaching y = 3.8.
+    shadowMesh(group, new THREE.BoxGeometry(1.06, 0.16, 1.06), limestone, 0, 3.38, 0);
+    shadowMesh(group, new THREE.ConeGeometry(0.56, 0.36, 4), obsidian, 0, 3.62, 0).rotation.y = Math.PI / 4;
+    shadowMesh(group, new THREE.OctahedronGeometry(0.12, 0), runeCyan, 0, 3.66, 0.36).scale.set(0.8, 1.4, 0.4);
+    // Glow accents float just above the carved runes.
+    for (const face of [-1, 1] as const) {
+      shadowMesh(group, new THREE.OctahedronGeometry(0.085, 0), runeViolet, 0, 2.82, face * 0.54).scale.set(0.9, 1.35, 0.45);
+      shadowMesh(group, new THREE.OctahedronGeometry(0.085, 0), runeCyan, face * 0.54, 2.82, 0).scale.set(0.45, 1.35, 0.9);
+    }
+    this.gateGlowMats.push(runeViolet, runeCyan);
+  }
+
+  private buildRobotWorld(): void {
+    const scene: RobotScene = createRobotWorldScene();
+    this.robotGlowMats = scene.glowMats;
+    this.robotRoot.add(scene.group);
+    for (const collider of scene.colliders) this.colliders.push(collider);
+    // Unit K-9 "Kestrel": friendly Quaternius CyberHound rig with a glowing cyan visor.
+    attachUnitK9Gltf.call(this as unknown as WorldBuilderThis, this.robotRoot);
+  }
+
+  private buildDungeons(): void { buildDungeons.call(this as unknown as WorldBuilderThis); }
+
+  private buildDungeonEntrances(): void { buildDungeonEntrances.call(this as unknown as WorldBuilderThis); }
+
+  private buildAtlasLandmarks(): void { buildAtlasLandmarks.call(this as unknown as WorldBuilderThis); }
+
+  /** Raw scene root (used by the editable world.glb exporter). */
+  get sceneRoot(): THREE.Group {
+    return this.root;
   }
 
   /** Shows or hides the whole world (used by the isolated creator turntable). */
@@ -652,6 +1754,7 @@ export class World {
     root.traverse((object) => {
       if (object !== root && object instanceof THREE.Mesh && !(object instanceof THREE.InstancedMesh) && !Array.isArray(object.material)) {
         const mat = object.material as THREE.MeshLambertMaterial;
+        if (mat.userData?.preservePbr === true) return;
         if (!mat.transparent && (mat.opacity ?? 1) >= 0.985) meshes.push(object);
       }
     });
@@ -692,73 +1795,10 @@ export class World {
     if (!mergedGeometry) return;
     const merged = new THREE.Mesh(mergedGeometry, this.staticPropMat);
     merged.name = name;
-    merged.castShadow = false;
+    merged.castShadow = true;
     merged.receiveShadow = true;
     for (const mesh of meshes) mesh.removeFromParent();
     root.add(merged);
-  }
-
-  /** Collapses a fishing spot's visual into ONE glowing shimmering mesh. */
-  private compressFishVisual(visual: THREE.Group): void {
-    const geometries: THREE.BufferGeometry[] = [];
-    const originals: THREE.Mesh[] = [];
-    const bake = new THREE.Color();
-    let ringCount = 0;
-    for (const child of [...visual.children]) {
-      if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh) continue;
-      const mat = child.material as THREE.Material & { color?: THREE.Color; emissive?: THREE.Color; emissiveIntensity?: number };
-      child.updateMatrix();
-      const source = child.geometry;
-      const geometry = source.index ? source.toNonIndexed() : source.clone();
-      for (const attr of Object.keys(geometry.attributes)) {
-        if (attr !== 'position' && attr !== 'normal') geometry.deleteAttribute(attr);
-      }
-      if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
-      geometry.applyMatrix4(child.matrix);
-      const base = mat.color ?? bake.setRGB(1, 1, 1);
-      const emissive = mat.emissive;
-      const glow = emissive ? (mat.emissiveIntensity ?? 0) * 0.4 : 0;
-      const count = geometry.getAttribute('position').count;
-      const colors = new Float32Array(count * 3);
-      if (mat.transparent) {
-        // Outer ring bright, inner ring dimmer (matches the original two opacities).
-        const dim = ringCount === 0 ? 1 : 0.7;
-        for (let i = 0; i < count; i++) {
-          colors[i * 3] = base.r * dim;
-          colors[i * 3 + 1] = base.g * dim;
-          colors[i * 3 + 2] = base.b * dim;
-        }
-        ringCount++;
-      } else {
-        for (let i = 0; i < count; i++) {
-          colors[i * 3] = Math.min(1, base.r * 0.82 + (emissive ? emissive.r * glow : 0));
-          colors[i * 3 + 1] = Math.min(1, base.g * 0.82 + (emissive ? emissive.g * glow : 0));
-          colors[i * 3 + 2] = Math.min(1, base.b * 0.82 + (emissive ? emissive.b * glow : 0));
-        }
-      }
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geometries.push(geometry);
-      originals.push(child);
-    }
-    if (geometries.length === 0) return;
-    const mergedGeometry = mergeGeometries(geometries, false);
-    for (const geometry of geometries) geometry.dispose();
-    if (!mergedGeometry) return;
-    const glowMat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.82,
-      toneMapped: false,
-      fog: false,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const merged = new THREE.Mesh(mergedGeometry, glowMat);
-    merged.name = 'FishVisual';
-    merged.renderOrder = 4;
-    for (const mesh of originals) mesh.removeFromParent();
-    visual.add(merged);
   }
 
   /**
@@ -798,16 +1838,10 @@ export class World {
 
   private mergeStaticMeshes(): void {
     const exclude = new Set<THREE.Object3D>();
-    for (const node of this.allNodes) {
-      if (node.kind === 'fish') {
-        exclude.add(node.visual);
-        exclude.add(node.depletedVisual);
-      } else {
-        exclude.add(node.root);
-      }
-    }
+    for (const node of this.allNodes) exclude.add(node.root);
     for (const enemy of this.enemies) exclude.add(enemy.root);
     for (const boss of this.bosses) exclude.add(boss.root);
+    for (const root of this.gltfDynamicRoots) exclude.add(root);
     exclude.add(this.flameGroup);
     for (const flag of this.flagPivots) exclude.add(flag.pivot);
     for (const ember of this.embers) exclude.add(ember.mesh);
@@ -823,7 +1857,7 @@ export class World {
     }
     if (this.shortcutGatePortal) exclude.add(this.shortcutGatePortal);
     if (this.shortcutGateBanner) exclude.add(this.shortcutGateBanner);
-    const skipRoots = new Set<THREE.Object3D>([this.terrainRoot, this.globalProps]);
+    const skipRoots = new Set<THREE.Object3D>([this.terrainRoot, this.globalProps, this.dungeonRoot, this.robotRoot]);
     new StaticGeometryBuilder({
       worldRoot: this.root,
       skipRoots,
@@ -843,7 +1877,10 @@ export class World {
     const dynamic = new Set<THREE.Object3D>();
     for (const enemy of this.enemies) dynamic.add(enemy.root);
     for (const boss of this.bosses) dynamic.add(boss.root);
-    for (const spot of this.fishingSpots) dynamic.add(spot.root);
+    for (const root of this.gltfDynamicRoots) dynamic.add(root);
+    // Rigged livestock actors (cows) and their skeleton bones update every frame.
+    dynamic.add(this.herd.group);
+    dynamic.add(this.wildlife.group);
     for (const flame of this.flames) dynamic.add(flame.mesh);
     for (const ember of this.embers) dynamic.add(ember.mesh);
     for (const flag of this.flagPivots) dynamic.add(flag.pivot);
@@ -871,7 +1908,7 @@ export class World {
   private partitionStaticIntoChunks(): void {
     const box = new THREE.Box3();
     const center = new THREE.Vector3();
-    const keep = new Set<THREE.Object3D>([this.terrainRoot, this.globalProps, ...this.chunkGroups]);
+    const keep = new Set<THREE.Object3D>([this.terrainRoot, this.globalProps, this.dungeonRoot, this.robotRoot, ...this.chunkGroups]);
     const children = [...this.root.children];
     for (const child of children) {
       if (keep.has(child)) continue;
@@ -984,7 +2021,16 @@ export class World {
     }
   }
 
-  private oreProtoCrystalMat = gameMaterial(0xffffff, { roughness: 0.38, metalness: 0.15 });
+  /** Shared vertex-colour material for baked GLB tree, rock and prop geometry. */
+  private readonly gltfBakedMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  /** Merged GLB tree meshes render double-sided so canopy leaves never look see-through. */
+  private readonly gltfTreeMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    flatShading: true,
+    side: THREE.FrontSide,
+    transparent: false,
+    depthWrite: true,
+  });
 
   private createMaterials(): void { this.shared = createWorldMaterials(); }
 
@@ -996,7 +2042,366 @@ export class World {
 
   private buildLandmass(): void { buildLandmass.call(this as unknown as WorldBuilderThis); }
 
+  /** Textured cracked slate & gravel overlay for Ironridge Quarry + foothills. */
+  private buildQuarryGroundOverlay(): void {
+    const cx = 122;
+    const cz = 24;
+    const seg = 44;
+    const x0 = cx - 56;
+    const x1 = cx + 56;
+    const z0 = cz - 54;
+    const z1 = cz + 54;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    for (let iz = 0; iz <= seg; iz++) {
+      for (let ix = 0; ix <= seg; ix++) {
+        const x = x0 + (ix / seg) * (x1 - x0);
+        const z = z0 + (iz / seg) * (z1 - z0);
+        positions.push(x, terrainSurfaceY(x, z) + 0.028, z);
+        uvs.push(x / 8.5, z / 8.5);
+        const nx = (x - cx) / 52;
+        const nz = (z - cz) / 50;
+        const r = Math.hypot(nx, nz);
+        const edge = Math.max(0, Math.min(1, (1 - r) / 0.4));
+        const alpha = edge * edge * (3 - 2 * edge);
+        colors.push(1.0, 1.0, 1.04, alpha);
+      }
+    }
+    for (let iz = 0; iz < seg; iz++) {
+      for (let ix = 0; ix < seg; ix++) {
+        const a = iz * (seg + 1) + ix;
+        const b = a + 1;
+        const c = a + seg + 1;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshStandardMaterial({
+      map: getPbrTexture('rocksGround') ?? getQuarrySlateTexture(),
+      roughnessMap: getPbrTexture('rocksGroundRough'),
+      bumpMap: getQuarrySlateBumpTexture(),
+      bumpScale: 0.42,
+      roughness: 1.0,
+      metalness: 0.02,
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'QuarrySlateGround';
+    mesh.receiveShadow = false;
+    mesh.renderOrder = -2;
+    this.terrainRoot.add(mesh);
+  }
+
+  /** Instanced rubble piles, ore crates and lantern posts on Quarry terraces. */
+  private buildQuarryDetails(): void {
+    const cx = 122;
+    const cz = 24;
+    // Asset-First: loaded KayKit sculpted rubble, stone pillars, crates and
+    // torch/lantern posts; painted primitives only if a GLB fails to bake.
+    const rubbleGeo = bakedPropGeometry('prop.kaykitRubble', {
+      height: 0.78,
+      uniformTint: 0x7d8794,
+      tintStrength: 0.84,
+      maxTriangles: 420,
+    }) ?? bakedPropGeometry('prop.kaykitRubbleHalf', {
+      height: 0.62,
+      uniformTint: 0x7d8794,
+      tintStrength: 0.8,
+      maxTriangles: 320,
+    }) ?? composePaintedGeometry([
+      { geometry: new THREE.DodecahedronGeometry(0.34, 0), color: 0x7d8794, x: 0, y: 0.18, z: 0 },
+      { geometry: new THREE.DodecahedronGeometry(0.24, 0), color: 0x8a94a1, x: 0.34, y: 0.12, z: 0.12 },
+      { geometry: new THREE.DodecahedronGeometry(0.2, 0), color: 0x7d8794, x: -0.28, y: 0.1, z: 0.18 },
+    ]);
+    rubbleGeo.computeBoundingBox();
+    const rubbleBox = rubbleGeo.boundingBox;
+    const rubbleHalfW = rubbleBox ? (rubbleBox.max.x - rubbleBox.min.x) / 2 : 0.4;
+    const rubbleHalfD = rubbleBox ? (rubbleBox.max.z - rubbleBox.min.z) / 2 : 0.4;
+    const crateGeo = bakedPropGeometry('prop.kaykitCrate', {
+      height: 0.74,
+      uniformTint: 0xb08a58,
+      tintStrength: 0.78,
+      maxTriangles: 420,
+    }) ?? composePaintedGeometry([
+      { geometry: new THREE.BoxGeometry(0.72, 0.72, 0.72), color: 0x8a6a44, y: 0.36 },
+      { geometry: new THREE.BoxGeometry(0.78, 0.12, 0.78), color: 0x4f3d2b, y: 0.66 },
+      { geometry: new THREE.BoxGeometry(0.78, 0.12, 0.78), color: 0x4f3d2b, y: 0.08 },
+    ]);
+    const lanternGeo = bakedPropGeometry('prop.torchMetal', {
+      height: 2.1,
+      uniformTint: 0xb28350,
+      tintStrength: 0.78,
+      maxTriangles: 520,
+    }) ?? composePaintedGeometry([
+      { geometry: new THREE.CylinderGeometry(0.07, 0.11, 2.1, 6), color: 0x4a3829, y: 1.05 },
+      { geometry: new THREE.BoxGeometry(0.34, 0.08, 0.34), color: 0x2f2a26, y: 2.1 },
+      { geometry: new THREE.BoxGeometry(0.26, 0.32, 0.26), color: 0xffc56a, y: 2.26 },
+      { geometry: new THREE.ConeGeometry(0.24, 0.22, 4), color: 0x3b332d, y: 2.53 },
+    ]);
+    const pillarGeo = bakedPropGeometry('prop.kaykitPillarBroken', {
+      height: 1.55,
+      uniformTint: 0x7d8794,
+      tintStrength: 0.78,
+      maxTriangles: 520,
+    }) ?? bakedPropGeometry('prop.kaykitPillar', {
+      height: 2.1,
+      uniformTint: 0x7d8794,
+      tintStrength: 0.78,
+      maxTriangles: 520,
+    });
+    const mat = paintedPropMaterial();
+    const rubble: THREE.Matrix4[] = [];
+    const pillars: THREE.Matrix4[] = [];
+    const crates: THREE.Matrix4[] = [];
+    const lanterns: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+    let seed = 0x91a3c;
+    const rnd = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const pick = (): { x: number; z: number } | null => {
+      for (let tries = 0; tries < 24; tries++) {
+        const a = rnd() * Math.PI * 2;
+        const r = 11 + rnd() * 31;
+        const x = cx + Math.cos(a) * r;
+        const z = cz + Math.sin(a) * r;
+        if (Math.hypot(x - 122, z - 24) < 8) continue;
+        if (Math.hypot(x - 118, z - 54) < 9) continue;
+        if (Math.hypot(x - DWARF_COURTYARD.x, z - DWARF_COURTYARD.z) < 8.8) continue;
+        if (Math.hypot(x - 142, z - 12) < 13.5) continue;
+        if (Math.hypot(x - 136.4, z - 12.2) < 8.5) continue;
+        if (distanceToWater(x, z) < 5) continue;
+        // Global road exclusion: no quarry rubble, crates or lanterns within 5.5 of a road centreline.
+        if (this.distanceToAnyRoad(x, z) < 5.5) continue;
+        let insideFaction = false;
+        for (const b of FACTION_BUILDINGS) {
+          const dx = x - b.x;
+          const dz = z - b.z;
+          const cos = Math.cos(b.rotation);
+          const sin = Math.sin(b.rotation);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          if (Math.abs(lx) <= (b.width ?? b.radius * 2) / 2 + 2.2 && Math.abs(lz) <= (b.depth ?? b.radius * 2) / 2 + 2.2) {
+            insideFaction = true;
+            break;
+          }
+        }
+        if (insideFaction) continue;
+        return { x, z };
+      }
+      return null;
+    };
+    const push = (list: THREE.Matrix4[], x: number, z: number, rot: number, scale: number): void => {
+      dummy.position.set(x, getTerrainHeight(x, z) + 0.01, z);
+      dummy.rotation.set(0, rot, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      list.push(dummy.matrix.clone());
+    };
+    for (let i = 0; i < 34; i++) {
+      const p = pick();
+      if (!p) continue;
+      const scale = 0.65 + rnd() * 1.1;
+      // Drop stray micro-rocks (< 0.6 units) and make every remaining rock solid.
+      if (Math.max(rubbleHalfW, rubbleHalfD) * scale * 2 < 0.6) continue;
+      push(rubble, p.x, p.z, rnd() * Math.PI * 2, scale);
+      this.colliders.push({ x: p.x, z: p.z, radius: Math.max(rubbleHalfW, rubbleHalfD) * scale * 0.85, tag: 'quarry-rubble' });
+    }
+    if (pillarGeo) {
+      for (let i = 0; i < 7; i++) {
+        const p = pick();
+        if (!p) continue;
+        const s = 0.85 + rnd() * 0.5;
+        push(pillars, p.x, p.z, rnd() * Math.PI * 2, s);
+        pillarGeo.computeBoundingBox();
+        const pb = pillarGeo.boundingBox;
+        const pr = pb ? Math.max(pb.max.x - pb.min.x, pb.max.z - pb.min.z) * 0.45 * s : 0.5;
+        this.colliders.push({ x: p.x, z: p.z, radius: pr, tag: 'quarry-pillar' });
+      }
+    }
+    for (let i = 0; i < 9; i++) {
+      const p = pick();
+      if (p) push(crates, p.x, p.z, rnd() * Math.PI * 2, 0.8 + rnd() * 0.5);
+    }
+    for (let i = 0; i < 7; i++) {
+      const p = pick();
+      if (p) push(lanterns, p.x, p.z, rnd() * Math.PI * 2, 0.92 + rnd() * 0.2);
+    }
+    const add = (geo: THREE.BufferGeometry, list: THREE.Matrix4[], name: string): void => {
+      if (list.length === 0) return;
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      mesh.name = name;
+      list.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.frustumCulled = false;
+      this.globalProps.add(mesh);
+    };
+    add(rubbleGeo, rubble, 'QuarryRubblePiles');
+    if (pillarGeo) add(pillarGeo, pillars, 'QuarryStonePillars');
+    add(crateGeo, crates, 'QuarryOreCrates');
+    add(lanternGeo, lanterns, 'QuarryLanternPosts');
+  }
+
   private buildWater(): void { buildWater.call(this as unknown as WorldBuilderThis); }
+
+  /** Cattail clusters and smooth shore stones strictly on natural grass-to-water banks. */
+  private buildRiverbankDressing(): void {
+    const reedGeo = composePaintedGeometry([
+      { geometry: new THREE.CylinderGeometry(0.024, 0.032, 1.05, 4), color: 0x5d7d44, y: 0.52, x: -0.12 },
+      { geometry: new THREE.CylinderGeometry(0.024, 0.032, 1.25, 4), color: 0x6a8a4a, y: 0.62, x: 0.08, rz: 0.08 },
+      { geometry: new THREE.CylinderGeometry(0.022, 0.03, 0.9, 4), color: 0x4f7040, y: 0.45, x: 0.24, rz: -0.1 },
+      { geometry: new THREE.CylinderGeometry(0.062, 0.062, 0.28, 6), color: 0x5a3d24, y: 1.04, x: -0.12 },
+      { geometry: new THREE.CylinderGeometry(0.066, 0.066, 0.3, 6), color: 0x513621, y: 1.22, x: 0.08 },
+      { geometry: new THREE.CylinderGeometry(0.058, 0.058, 0.26, 6), color: 0x5a3d24, y: 0.86, x: 0.24 },
+      { geometry: new THREE.ConeGeometry(0.07, 0.86, 3), color: 0x6f8f4a, y: 0.42, x: -0.26, rz: 0.26 },
+      { geometry: new THREE.ConeGeometry(0.065, 0.78, 3), color: 0x5f8345, y: 0.38, x: 0.34, rz: -0.24 },
+    ]);
+    const stoneGeo = ensureRockBoxUV(new THREE.DodecahedronGeometry(0.34, 0));
+    const stoneMat = this.shared.rockMats[0];
+    const reedSpots: Array<{ x: number; y: number; z: number; rot: number; s: number }> = [];
+    const stoneSpots: Array<{ x: number; y: number; z: number; rot: number; sx: number; sy: number; sz: number }> = [];
+    const allowed = (x: number, z: number): boolean => {
+      if (Math.abs(x) > 172 || Math.abs(z) > 172) return false;
+      if (this.distanceToAnyRoad(x, z) < 3.6) return false;
+      if (isOnBridge(x, z, 1.3) || isOnDock(x, z, 1.6)) return false;
+      const d = distanceToWater(x, z);
+      return d >= 0.1 && d <= 1.15;
+    };
+    const considerShore = (cx: number, cz: number, ox: number, oz: number, seed: number): void => {
+      // March outward from open water until the signed distance crosses the shoreline.
+      let sx = cx;
+      let sz = cz;
+      let prev = distanceToWater(cx, cz);
+      let found = false;
+      for (let step = 1; step <= 36; step++) {
+        const px = cx + ox * step * 0.45;
+        const pz = cz + oz * step * 0.45;
+        const d = distanceToWater(px, pz);
+        if (prev < 0.15 && d >= 0.15) {
+          sx = px;
+          sz = pz;
+          found = true;
+          break;
+        }
+        prev = d;
+      }
+      if (!found || !allowed(sx, sz)) return;
+      const hash = Math.abs(Math.sin(seed * 12.9898 + sx * 0.37 + sz * 0.71));
+      const y = getTerrainHeight(sx, sz);
+      if (hash < 0.64) {
+        reedSpots.push({ x: sx, y, z: sz, rot: hash * 6.283, s: 0.72 + (hash * 7 % 1) * 0.45 });
+      } else {
+        const ox2 = (hash * 13 % 1 - 0.5) * 1.3;
+        const oz2 = (hash * 17 % 1 - 0.5) * 1.3;
+        const bx = sx + ox2;
+        const bz = sz + oz2;
+        if (!allowed(bx, bz)) return;
+        stoneSpots.push({
+          x: bx,
+          y: getTerrainHeight(bx, bz),
+          z: bz,
+          rot: hash * 6.283,
+          sx: 0.85 + (hash * 5 % 1) * 0.7,
+          sy: 0.45 + (hash * 3 % 1) * 0.25,
+          sz: 0.8 + (hash * 11 % 1) * 0.65,
+        });
+      }
+    };
+    for (let i = 2; i < RIVER_SAMPLES.length - 2; i += 5) {
+      const s = RIVER_SAMPLES[i];
+      const a = RIVER_SAMPLES[i - 2];
+      const b = RIVER_SAMPLES[i + 2];
+      const tx = b.x - a.x;
+      const tz = b.z - a.z;
+      const len = Math.hypot(tx, tz) || 1;
+      const nx = -tz / len;
+      const nz = tx / len;
+      for (const side of [-1, 1]) considerShore(s.x, s.z, nx * side, nz * side, i * 2 + side);
+    }
+    for (let bi = 0; bi < WATER_BODIES.length; bi++) {
+      const body = WATER_BODIES[bi];
+      if (body.id.startsWith('fen-pool')) continue; // Fen pools already have their own cattails.
+      for (let k = 0; k < 8; k++) {
+        const angle = (k / 8) * Math.PI * 2 + bi * 0.4;
+        const rx = body.rx * Math.cos(angle);
+        const rz = body.rz * Math.sin(angle);
+        const len = Math.hypot(rx, rz) || 1;
+        considerShore(body.x, body.z, rx / len, rz / len, bi * 19 + k);
+      }
+    }
+    const addInstanced = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, name: string): THREE.InstancedMesh | null => {
+      if (count === 0) return null;
+      const mesh = new THREE.InstancedMesh(geo, mat, count);
+      mesh.name = name;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.root.add(mesh);
+      return mesh;
+    };
+    const reedMat = paintedPropMaterial();
+    const reedWind = { value: 0 };
+    this.reedWindUniform = reedWind;
+    reedMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uReedTime = reedWind;
+      shader.vertexShader = `uniform float uReedTime;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         float reedHeight = clamp(transformed.y / 1.35, 0.0, 1.0);
+         float reedBend = reedHeight * reedHeight;
+         float reedPhase = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.29;
+         transformed.x += sin(uReedTime * 1.45 + reedPhase) * 0.075 * reedBend;
+         transformed.z += cos(uReedTime * 1.05 + reedPhase * 1.3) * 0.045 * reedBend;`,
+      );
+    };
+    reedMat.customProgramCacheKey = () => 'riverbank-cattail-reed-wind-v1';
+    const reeds = addInstanced(reedGeo, reedMat, reedSpots.length, 'RiverbankCattails');
+    const dummy = new THREE.Object3D();
+    if (reeds) {
+      for (let i = 0; i < reedSpots.length; i++) {
+        const p = reedSpots[i];
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, p.rot, 0);
+        dummy.scale.setScalar(p.s);
+        dummy.updateMatrix();
+        reeds.setMatrixAt(i, dummy.matrix);
+      }
+      reeds.instanceMatrix.needsUpdate = true;
+    }
+    const stones = addInstanced(stoneGeo, stoneMat, stoneSpots.length, 'RiverbankShoreStones');
+    if (stones) {
+      const stoneTint = new THREE.Color(1, 1, 1);
+      for (let i = 0; i < stoneSpots.length; i++) {
+        const p = stoneSpots[i];
+        dummy.position.set(p.x, p.y + 0.05 * p.sy, p.z);
+        dummy.rotation.set(0.2, p.rot, 0.12);
+        dummy.scale.set(p.sx, p.sy, p.sz);
+        dummy.updateMatrix();
+        stones.setMatrixAt(i, dummy.matrix);
+        stones.setColorAt(i, stoneTint);
+        const span = 0.34 * 2 * Math.max(p.sx, p.sz);
+        if (span > 0.45) {
+          this.colliders.push({ x: p.x, z: p.z, radius: 0.34 * Math.max(p.sx, p.sz) * 0.85, tag: 'shore-stone' });
+        }
+      }
+      stones.instanceMatrix.needsUpdate = true;
+      if (stones.instanceColor) stones.instanceColor.needsUpdate = true;
+    }
+  }
 
   private buildBridges(): void { buildBridges.call(this as unknown as WorldBuilderThis); }
 
@@ -1004,7 +2409,7 @@ export class World {
 
   private buildCliffs(): void { buildCliffs.call(this as unknown as WorldBuilderThis); }
 
-  private buildStrip(samples: Array<{ x: number; z: number }>, width: number, y: number, paletteHex: number[], name: string, seedSalt: number, jitter = 0.16, material?: THREE.Material): void { buildStrip.call(this as unknown as WorldBuilderThis, samples, width, y, paletteHex, name, seedSalt, jitter, material); }
+  private buildStrip(samples: Array<{ x: number; z: number }>, width: number, y: number, paletteHex: number[], name: string, seedSalt: number, jitter = 0.16, material?: THREE.Material, uvDiv = 4.5, feather = 0): void { buildStrip.call(this as unknown as WorldBuilderThis, samples, width, y, paletteHex, name, seedSalt, jitter, material, uvDiv, feather); }
 
   private buildRoads(): void { buildRoads.call(this as unknown as WorldBuilderThis); }
 
@@ -1042,99 +2447,236 @@ export class World {
     this.globalProps.add(merged);
   }
 
-  /** Stone floor aprons in front of each doorway, sitting at FLOOR_Y. */
+  /**
+   * Stone floor aprons in front of each doorway at APRON_Y (0.058). They share
+   * the plaza's exact cobble material and world-scale UVs (x/4.5, z/4.5, 8x8).
+   */
   private buildBuildingFloors(): void {
+    interface ApronItem { x: number; z: number; rot: number; w: number; d: number }
     const dummy = new THREE.Object3D();
-    const items: Array<{ x: number; z: number; rot: number; w: number; d: number; color: number }> = [];
+    // Shared enterable doorway apron: 2.5 units inward beneath the threshold
+    // and interior floor, 3.0 units outward into the plaza / road (5.5 total).
+    const APRON_INWARD = 2.5;
+    const APRON_OUTWARD = 3.0;
+    const APRON_WIDTH = 3.8;
+    const enterableItems: ApronItem[] = [];
+    const addEnterableApron = (x: number, z: number, rot: number, depth: number): void => {
+      const innerLocalZ = depth / 2 - APRON_INWARD;
+      const outerLocalZ = depth / 2 + APRON_OUTWARD;
+      const localZ = (innerLocalZ + outerLocalZ) / 2;
+      enterableItems.push({
+        x: x + localZ * Math.sin(rot),
+        z: z + localZ * Math.cos(rot),
+        rot,
+        w: APRON_WIDTH,
+        d: outerLocalZ - innerLocalZ,
+      });
+    };
     for (const b of VILLAGE_BUILDINGS) {
+      if (!b.enterable) continue;
       const rot = Math.atan2(VILLAGE_CENTER.x - b.x, VILLAGE_CENTER.z - b.z);
-      const doorOffset = b.id === 'bank' ? 4.5 : 4.6;
-      const localX = -0.4;
-      const localZ = doorOffset / 2 + 0.55;
-      const x = b.x + localX * Math.cos(rot) + localZ * Math.sin(rot);
-      const z = b.z - localX * Math.sin(rot) + localZ * Math.cos(rot);
-      const color = b.id === 'forge' ? 0x85827a : b.id === 'tavern' ? 0xa38c6a : b.id === 'bank' ? 0x9a968b : 0x9b917f;
-      items.push({ x, z, rot, w: 2.55, d: 1.05, color });
+      addEnterableApron(b.x, b.z, rot, b.depth ?? 12);
     }
+    const factionBatches: Array<{ name: string; item: ApronItem }> = [];
     for (const b of FACTION_BUILDINGS) {
-      if (b.kind === 'dwarfHall') {
-        const localZ = 2.4 + 0.58;
-        items.push({
-          x: b.x + localZ * Math.sin(b.rotation),
-          z: b.z + localZ * Math.cos(b.rotation),
-          rot: b.rotation,
-          w: 3.1,
-          d: 1.05,
-          color: 0x8d8a80,
-        });
-      } else if (b.kind === 'dwarfStore') {
-        const localZ = 1.9 + 0.55;
-        items.push({
-          x: b.x + localZ * Math.sin(b.rotation),
-          z: b.z + localZ * Math.cos(b.rotation),
-          rot: b.rotation,
-          w: 2.7,
-          d: 0.95,
-          color: 0x8d8a80,
-        });
-      }
+      if (b.enterable) addEnterableApron(b.x, b.z, b.rotation, b.depth ?? 12);
     }
-    if (items.length === 0) return;
-    const geometry = new THREE.PlaneGeometry(1, 1);
-    geometry.rotateX(-Math.PI / 2);
-    const mesh = new THREE.InstancedMesh(geometry, this.floorOverlayMat, items.length);
-    mesh.name = 'BuildingFloorAprons';
-    mesh.receiveShadow = true;
-    mesh.castShadow = false;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = -3;
-    const color = new THREE.Color();
-    items.forEach((item, index) => {
-      dummy.position.set(item.x, FLOOR_Y, item.z);
-      dummy.rotation.set(0, item.rot, 0);
-      dummy.scale.set(item.w, 1, item.d);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
-      mesh.setColorAt(index, color.setHex(item.color));
+    // Flat cobble courtyard between the Forge Hall and the Vault Bank, holding the
+    // off-road vendor stall and the settlement campfire square.
+    factionBatches.push({
+      name: 'BuildingFloorAprons-DwarfCourtyard',
+      item: { x: DWARF_COURTYARD.x, z: DWARF_COURTYARD.z, rot: 0, w: DWARF_COURTYARD.width, d: DWARF_COURTYARD.depth },
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    this.globalProps.add(mesh);
+    const villageItems = enterableItems;
+    if (villageItems.length === 0 && factionBatches.length === 0) return;
+    const makeApronGeometry = (width: number, depth: number): THREE.PlaneGeometry => {
+      const geometry = new THREE.PlaneGeometry(width, depth);
+      geometry.rotateX(-Math.PI / 2);
+      const pos = geometry.getAttribute('position');
+      const uv = geometry.getAttribute('uv');
+      for (let i = 0; i < pos.count; i++) {
+        uv.setXY(i, pos.getX(i) / PLAZA_COBBLE_UV_DIV, pos.getZ(i) / PLAZA_COBBLE_UV_DIV);
+      }
+      uv.needsUpdate = true;
+      // White vertex tint so instance colors multiply exactly like plaza tones.
+      geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pos.count * 3).fill(1), 3));
+      return geometry;
+    };
+    const apronColor = new THREE.Color(PLAZA_COBBLE_COLORS[0]);
+    const addBatch = (name: string, items: ApronItem[]): void => {
+      if (items.length === 0) return;
+      const geometry = makeApronGeometry(items[0].w, items[0].d);
+      const mesh = new THREE.InstancedMesh(geometry, this.floorOverlayMat, items.length);
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = -3;
+      items.forEach((item, index) => {
+        dummy.position.set(item.x, APRON_Y, item.z);
+        dummy.rotation.set(0, item.rot, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(index, dummy.matrix);
+        mesh.setColorAt(index, apronColor);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      this.globalProps.add(mesh);
+    };
+    addBatch('BuildingFloorAprons', villageItems);
+    for (const batch of factionBatches) addBatch(batch.name, [batch.item]);
   }
 
   /** Lightweight blob contact shadows for trees, rocks and static NPCs. */
+  /** One additive Points draw for warm lantern, window, campfire and forge halos. */
+  private buildWarmHalos(): void {
+    const spots: Array<{ x: number; y: number; z: number; size: number }> = [];
+    for (const lamp of villageStreetLampSpots()) {
+      spots.push({ x: lamp.x, y: 2.55, z: lamp.z, size: 2.7 });
+    }
+    spots.push({ x: CAMPFIRE.x, y: 0.95, z: CAMPFIRE.z, size: 3.0 });
+    for (const b of VILLAGE_BUILDINGS) {
+      spots.push({ x: b.x, y: 1.85, z: b.z, size: 3.2 });
+      spots.push({ x: b.x + 1.6, y: 1.55, z: b.z + 1.6, size: 2.4 });
+    }
+    for (const b of FACTION_BUILDINGS) {
+      spots.push({ x: b.x, y: 2.0, z: b.z, size: 3.0 });
+    }
+    const positions = new Float32Array(spots.length * 3);
+    const sizes = new Float32Array(spots.length);
+    spots.forEach((s, i) => {
+      positions[i * 3] = s.x;
+      positions[i * 3 + 1] = s.y;
+      positions[i * 3 + 2] = s.z;
+      sizes[i] = s.size;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, 'rgba(255,224,150,1)');
+      g.addColorStop(0.28, 'rgba(255,176,84,0.62)');
+      g.addColorStop(0.65, 'rgba(255,132,40,0.18)');
+      g.addColorStop(1, 'rgba(255,110,20,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('haloSize', new THREE.BufferAttribute(sizes, 1));
+    const material = new THREE.PointsMaterial({
+      map: tex,
+      color: 0xffd9a0,
+      size: 2.8,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      fog: false,
+    });
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float haloSize;')
+        .replace('gl_PointSize = size;', 'gl_PointSize = size * haloSize;');
+    };
+    material.customProgramCacheKey = () => 'wayward-warm-halo-v1';
+    const points = new THREE.Points(geometry, material);
+    points.name = 'WarmHalos';
+    points.frustumCulled = false;
+    points.renderOrder = 5;
+    this.globalProps.add(points);
+  }
+
   private buildContactShadows(): void {
-    const items: Array<{ x: number; z: number; rot: number; diameter: number }> = [];
-    for (const node of this.trees) {
-      const kindFactor = node.treeKind === 'oak' || node.treeKind === 'magic' ? 3.5 : node.treeKind === 'willow' ? 3.4 : node.treeKind === 'yew' ? 2.5 : 2.9;
-      items.push({ x: node.x, z: node.z, rot: (node.x * 1.7 + node.z * 0.9) % Math.PI, diameter: kindFactor * node.scale });
-    }
-    for (const node of this.rocks) {
-      items.push({ x: node.x, z: node.z, rot: (node.x * 0.7 - node.z * 1.3) % Math.PI, diameter: Math.max(3.0, node.radius * 4.3) * node.scale });
-    }
-    const quests = STATION_BY_ID.get('quests');
-    if (quests) items.push({ x: quests.x, z: quests.z, rot: 0.3, diameter: 1.25 });
-    const quartermaster = STATION_BY_ID.get('quartermaster');
-    if (quartermaster) {
-      items.push({ x: quartermaster.x, z: quartermaster.z + 0.4, rot: 0.1, diameter: 1.35 });
-    }
-    if (items.length === 0) return;
-    const mesh = new THREE.InstancedMesh(getBlobShadowGeometry(), getBlobShadowMaterial(), items.length);
+    const mesh = new THREE.InstancedMesh(getBlobShadowGeometry(), getBlobShadowMaterial(), CONTACT_SHADOW_CAPACITY);
     mesh.name = 'ContactShadows';
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.count = 0;
+    this.contactShadowMesh = mesh;
+    this.globalProps.add(mesh);
+  }
+
+  /**
+   * Refills the single pooled contact-shadow InstancedMesh every frame with the
+   * player, NPCs, animals, enemies, bosses, trees and nearby rocks. Discs sit
+   * just above the terrain surface and use polygon offset.
+   */
+  updateContactShadowPool(
+    px: number,
+    pz: number,
+    extras?: Array<{ x: number; z: number; diameter: number }>,
+  ): void {
+    const mesh = this.contactShadowMesh;
+    if (!mesh) return;
+    const items = this.contactShadowEmitters;
+    items.length = 0;
+    const push = (x: number, z: number, diameter: number): void => {
+      if (items.length >= CONTACT_SHADOW_CAPACITY) return;
+      const dx = x - px;
+      const dz = z - pz;
+      if (dx * dx + dz * dz > CONTACT_SHADOW_RANGE_SQ) return;
+      items.push({ x, z, diameter });
+    };
+    for (const node of this.trees) {
+      const kindFactor = node.treeKind === 'oak' || node.treeKind === 'magic' ? 3.5 : node.treeKind === 'willow' ? 3.4 : node.treeKind === 'yew' ? 2.5 : 2.9;
+      push(node.x, node.z, kindFactor * node.scale * (node.depleted ? 0.4 : 1));
+    }
+    for (const node of this.rocks) {
+      push(node.x, node.z, Math.max(3.0, node.radius * 4.3) * node.scale * (node.depleted ? 0.55 : 1));
+    }
+    for (const npc of NAMED_NPCS) {
+      if (npc.station === 'tech_vendor') continue;
+      const st = STATION_BY_ID.get(npc.station);
+      if (st) push(st.x, st.z, npc.station === 'quartermaster' ? 1.35 : 1.2);
+    }
+    for (const animal of this.herd.animals) {
+      if (!animal.alive) continue;
+      push(animal.x, animal.z, animal.kind === 'cow' ? 1.55 * animal.scale : 0.8 * animal.scale);
+    }
+    for (const animal of this.wildlife.animals) {
+      if (!animal.alive) continue;
+      // Deer contact-shadow disc radius ~0.85 (diameter 1.7).
+      push(animal.x, animal.z, animal.kind === 'deer' ? 1.7 : 0.98);
+    }
+    for (const sheep of sunvaleSheepList()) {
+      if (sheep.alive) push(sheep.x, sheep.z, 0.95);
+    }
+    for (const enemy of this.enemies) {
+      if (!enemy.alive || !enemy.root.visible) continue;
+      push(enemy.root.position.x, enemy.root.position.z, enemy.kind === 'spider' ? 1.85 : enemy.kind === 'rockCrab' ? 1.7 : 1.35);
+    }
+    for (const boss of this.bosses) {
+      if (!boss.alive || !boss.root.visible) continue;
+      push(boss.root.position.x, boss.root.position.z, Math.max(2.3, boss.bodyRadius * 3.0));
+    }
+    if (extras) {
+      for (const e of extras) push(e.x, e.z, e.diameter);
+    }
     const dummy = this.instDummy;
-    items.forEach((item, index) => {
-      dummy.position.set(item.x, CONTACT_SHADOW_Y, item.z);
-      dummy.rotation.set(0, item.rot, 0);
+    const count = Math.min(items.length, CONTACT_SHADOW_CAPACITY);
+    for (let i = 0; i < count; i++) {
+      const item = items[i];
+      const y = terrainSurfaceY(item.x, item.z) + 0.025;
+      dummy.position.set(item.x, y, item.z);
+      dummy.rotation.set(0, (item.x * 1.7 + item.z * 0.9) % Math.PI, 0);
       dummy.scale.set(item.diameter, 1, item.diameter * 0.94);
       dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
-    });
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.count = count;
+    mesh.visible = count > 0;
     mesh.instanceMatrix.needsUpdate = true;
-    this.globalProps.add(mesh);
   }
 
   private buildCobblePlaza(): void { buildCobblePlaza.call(this as unknown as WorldBuilderThis); }
@@ -1142,6 +2684,89 @@ export class World {
   private clusterCenter(zone: ZoneDef): { x: number; z: number } { return clusterCenter.call(this as unknown as WorldBuilderThis, zone); }
 
   private distanceToAnyRoad(x: number, z: number): number { return distanceToAnyRoad.call(this as unknown as WorldBuilderThis, x, z); }
+
+  /** Building interior id when a point is inside an enterable footprint. */
+  private interiorBuildingAt(x: number, z: number): string | null {
+    for (const roof of this.enterableRoofs) {
+      const dx = x - roof.x;
+      const dz = z - roof.z;
+      const cos = Math.cos(roof.rotation);
+      const sin = Math.sin(roof.rotation);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      if (Math.abs(lx) <= roof.halfW - 0.35 && Math.abs(lz) <= roof.halfD - 0.35) return roof.id;
+    }
+    return null;
+  }
+
+  /**
+   * 2D line-of-sight check used by combat and enemy aggro. Blocks attacks or
+   * aggro when the segment crosses a solid building wall collider (doorway gaps
+   * are separate open segments) or when one actor is inside a building and the
+   * other is outside.
+   */
+  hasLineOfSight(ax: number, az: number, bx: number, bz: number): boolean {
+    const insideA = this.interiorBuildingAt(ax, az);
+    const insideB = this.interiorBuildingAt(bx, bz);
+    if (insideA && insideB) return insideA === insideB;
+    if (insideA || insideB) return false;
+    for (const collider of this.colliders) {
+      const tag = collider.tag ?? '';
+      if (!tag.startsWith('building-') || !tag.endsWith('-wall')) continue;
+      if (collider.x2 === undefined || collider.z2 === undefined) continue;
+      const rx = bx - ax;
+      const rz = bz - az;
+      const sx = collider.x2 - collider.x;
+      const sz = collider.z2 - collider.z;
+      const denom = rx * sz - rz * sx;
+      if (Math.abs(denom) < 1e-7) continue;
+      const qx = collider.x - ax;
+      const qz = collider.z - az;
+      const t = (qx * sz - qz * sx) / denom;
+      const u = (qx * rz - qz * rx) / denom;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return false;
+    }
+    return true;
+  }
+
+  /** Nearest point along a blocked segment where it meets a building wall. */
+  lineOfSightBlockPoint(ax: number, az: number, bx: number, bz: number): { x: number; z: number; t: number } {
+    let bestT = 1;
+    const rx = bx - ax;
+    const rz = bz - az;
+    for (const collider of this.colliders) {
+      const tag = collider.tag ?? '';
+      if (!tag.startsWith('building-') || !tag.endsWith('-wall')) continue;
+      if (collider.x2 === undefined || collider.z2 === undefined) continue;
+      const sx = collider.x2 - collider.x;
+      const sz = collider.z2 - collider.z;
+      const denom = rx * sz - rz * sx;
+      if (Math.abs(denom) < 1e-7) continue;
+      const qx = collider.x - ax;
+      const qz = collider.z - az;
+      const t = (qx * sz - qz * sx) / denom;
+      const u = (qx * rz - qz * rx) / denom;
+      if (t >= 0 && t <= bestT && u >= 0 && u <= 1) bestT = t;
+    }
+    return { x: ax + rx * bestT, z: az + rz * bestT, t: bestT };
+  }
+
+  /** Global placement guard: keeps tents, camp props and treehouses clear of roads and water. */
+  private roadSafePoint(x: number, z: number, pad = 6.0, minWater = 3.5): { x: number; z: number } {
+    if (this.distanceToAnyRoad(x, z) >= pad && distanceToWater(x, z) >= minWater) return { x, z };
+    for (let radius = 1; radius <= 16; radius += 0.75) {
+      for (let i = 0; i < 24; i++) {
+        const angle = (i / 24) * TAU;
+        const nx = x + Math.cos(angle) * radius;
+        const nz = z + Math.sin(angle) * radius;
+        if (Math.abs(nx) > 174 || Math.abs(nz) > 174) continue;
+        if (this.distanceToAnyRoad(nx, nz) < pad) continue;
+        if (distanceToWater(nx, nz) < minWater) continue;
+        return { x: nx, z: nz };
+      }
+    }
+    return { x, z };
+  }
 
   // ---------------------------------------------------------------------------
   // Grass, wildflowers, village, campfire and stations
@@ -1151,16 +2776,18 @@ export class World {
 
   private buildVillage(): void {
     this.buildCampfire();
+    this.buildVillageWell();
     for (const building of VILLAGE_BUILDINGS) this.buildHouse(building);
     this.buildFurnaceProp();
     this.buildAnvilProp();
     this.buildHearthProp();
     this.buildAlchemyProp();
     this.buildStoreProp();
-    this.buildBankChestProp(STATION_BY_ID.get('bank')!);
     this.buildQuestGiverProp();
+    this.buildNamedNpcProp('garrick');
+    this.buildNamedNpcProp('roland');
     this.buildBountyBoardProp();
-    this.buildVillageFences();
+    this.buildMasteryStallProp();
     this.buildVillageLamps();
 
     // Village colliders (faction stations add their own in buildFactionVillages).
@@ -1174,6 +2801,8 @@ export class World {
       });
     }
     for (const building of VILLAGE_BUILDINGS) {
+      // Walk-in buildings use wall-segment colliders with an open doorway instead.
+      if (building.enterable) continue;
       this.colliders.push({ x: building.x, z: building.z, radius: building.radius, tag: `building-${building.id}` });
     }
     for (const angle of [2.55, 3.95, 5.45]) {
@@ -1188,6 +2817,8 @@ export class World {
 
   private buildCampfire(): void { buildCampfire.call(this as unknown as WorldBuilderThis); }
 
+  private buildVillageWell(): void { buildVillageWell.call(this as unknown as WorldBuilderThis); }
+
   private buildHouse(building: BuildingDef): void { buildHouse.call(this as unknown as WorldBuilderThis, building); }
 
   private buildFurnaceProp(): void { buildFurnaceProp.call(this as unknown as WorldBuilderThis); }
@@ -1198,21 +2829,30 @@ export class World {
 
   private buildAlchemyProp(): void { buildAlchemyProp.call(this as unknown as WorldBuilderThis); }
 
-  private buildBankChestProp(st: (typeof STATIONS)[number]): void { buildBankChestProp.call(this as unknown as WorldBuilderThis, st); }
 
   private buildQuestGiverProp(): void { buildQuestGiverProp.call(this as unknown as WorldBuilderThis); }
+
+  private buildNamedNpcProp(stationId: string): void { buildNamedNpcProp.call(this as unknown as WorldBuilderThis, stationId); }
 
   private buildStoreProp(): void { buildStoreProp.call(this as unknown as WorldBuilderThis); }
 
   private buildBountyBoardProp(): void { buildBountyBoardProp.call(this as unknown as WorldBuilderThis); }
+  private buildMasteryStallProp(): void { buildMasteryStallProp.call(this as unknown as WorldBuilderThis); }
 
-  private buildFence(x1: number, z1: number, x2: number, z2: number): void {
+  private buildFence(x1: number, z1: number, x2: number, z2: number, force = false): void {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const length = Math.hypot(dx, dz);
     if (length < 1.4) return;
     const cx = (x1 + x2) / 2;
     const cz = (z1 + z2) / 2;
+    // Pasture perimeter panels are explicit anchors and bypass the prop clearance.
+    if (!force) {
+      if (distanceToWater(cx, cz) < 5.0 || distanceToWater(x1, z1) < 5.0 || distanceToWater(x2, z2) < 5.0) return;
+      if (isOnBridge(cx, cz, 4.0) || isOnBridge(x1, z1, 4.0) || isOnBridge(x2, z2, 4.0)) return;
+      if (this.distanceToAnyRoad(cx, cz) < 2.25 + 4.0) return;
+    }
+    this.fenceRuns.push({ x1, z1, x2, z2 });
     const rotY = Math.atan2(dx, dz);
     const bucket = this.fenceBuckets[this.chunkIndexAt(cx, cz)];
     const dummy = this.instDummy;
@@ -1240,6 +2880,54 @@ export class World {
   }
 
   private finalizeFences(): void {
+    // Asset-First: tile the loaded KayKit wooden fence GLB along every run.
+    const fenceGeo = bakedPropGeometry('prop.kaykitFence', {
+      height: 1.18,
+      uniformTint: 0x9a7448,
+      tintStrength: 0.65,
+      maxTriangles: 560,
+    });
+    if (fenceGeo && this.fenceRuns.length > 0) {
+      fenceGeo.computeBoundingBox();
+      const first = fenceGeo.boundingBox!;
+      if (first.max.z - first.min.z > first.max.x - first.min.x) fenceGeo.rotateY(Math.PI / 2);
+      fenceGeo.computeBoundingBox();
+      const box = fenceGeo.boundingBox!;
+      const nativeLen = Math.max(0.1, box.max.x - box.min.x);
+      const targetLen = 2.0;
+      const matrices: THREE.Matrix4[] = [];
+      const dummy = this.instDummy;
+      for (const run of this.fenceRuns) {
+        const dx = run.x2 - run.x1;
+        const dz = run.z2 - run.z1;
+        const length = Math.hypot(dx, dz);
+        if (length < 0.4) continue;
+        const panels = Math.max(1, Math.round(length / targetLen));
+        const panelLen = length / panels;
+        const rotY = Math.atan2(-dz, dx);
+        for (let i = 0; i < panels; i++) {
+          const t = (i + 0.5) / panels;
+          dummy.position.set(run.x1 + dx * t, 0, run.z1 + dz * t);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(panelLen / nativeLen, 1, 1);
+          dummy.updateMatrix();
+          matrices.push(dummy.matrix.clone());
+        }
+      }
+      if (matrices.length > 0) {
+        this.instancedBatches.create('fence:panels:all', {
+          parent: this.globalProps,
+          geometry: fenceGeo,
+          material: paintedPropMaterial(),
+          items: matrices.map((matrix) => ({ matrix })),
+          name: 'FencePanels',
+          castShadow: true,
+          receiveShadow: true,
+          frustumCulled: false,
+        });
+        return;
+      }
+    }
     const rawPost = new THREE.CylinderGeometry(0.09, 0.11, 1.05, 3, 1, true);
     const rawCap = new THREE.ConeGeometry(0.11, 0.2, 4);
     rawCap.translate(0, 0.58, 0);
@@ -1295,7 +2983,7 @@ export class World {
 
   private buildVillageFences(): void {
     // Fence lines flank the four main roads as they leave the village.
-    const mainRoadIds = ['village-woods', 'village-outpost', 'village-quarry', 'village-south'];
+    const mainRoadIds = ['village-woods', 'village-north', 'village-quarry', 'village-south'];
     for (const roadId of mainRoadIds) {
       const r = ROADS.findIndex((road) => road.id === roadId);
       if (r < 0) continue;
@@ -1329,7 +3017,12 @@ export class World {
         }
         const p0 = pts[0];
         const p1 = pts[1];
-        if (distanceToWater(p0.x, p0.z) < 2.5 || distanceToWater(p1.x, p1.z) < 2.5) continue;
+        const pMid = { x: (p0.x + p1.x) / 2, z: (p0.z + p1.z) / 2 };
+        if (
+          distanceToWater(p0.x, p0.z) < 5.0 ||
+          distanceToWater(p1.x, p1.z) < 5.0 ||
+          distanceToWater(pMid.x, pMid.z) < 5.0
+        ) continue;
         if (isOnBridge(p0.x, p0.z, 2) || isOnBridge(p1.x, p1.z, 2)) continue;
         // Split the fence so it reads as two panels with a small gap.
         const mid = { x: (p0.x + p1.x) / 2, z: (p0.z + p1.z) / 2 };
@@ -1359,12 +3052,12 @@ export class World {
       }
     }
     // Transition trails between the regions get single-sided wooden fences.
-    const trailIds = ['woods-quarry', 'outpost-fen'];
+    const trailIds = ['goblin-road', 'village-pond'];
     for (const id of trailIds) {
       const index = ROADS.findIndex((road) => road.id === id);
       if (index < 0) continue;
       const samples = this.roadSamples[index];
-      const side = id === 'woods-quarry' ? 1 : -1;
+      const side = id === 'goblin-road' ? 1 : -1;
       const off = ROADS[index].halfWidth + 1.0;
       const points: Array<{ x: number; z: number }> = [];
       const from = Math.floor(samples.length * 0.18);
@@ -1394,17 +3087,21 @@ export class World {
 
   /** Stone ruins in the open land between the villages. */
   private buildRuins(): void {
-    const stoneMap = this.shared.stoneMats[0].map;
-    const stone = gameMaterial(0x9c9689, { map: stoneMap });
-    const moss = gameMaterial(0x6f8060, { map: stoneMap });
+    const stoneMap = getPbrTexture('brokenBrick') ?? this.shared.stoneMats[0].map;
+    const mossMap = getPbrTexture('mossyBrick') ?? stoneMap;
+    const stone = gameMaterial(0x78828f, { map: stoneMap, roughness: 0.88, metalness: 0.05 });
+    const moss = gameMaterial(0x64748b, { map: mossMap, roughness: 0.88, metalness: 0.05 });
     const sites: Array<[number, number, number]> = [
       [-58, 14, -0.7],
-      [60, 54, 1.1],
-      [76, 96, 0.2],
-      [-106, -14, -0.3],
+      // Shifted 7.0 units north-west off the East dirt road (roadDistance 6.15).
+      [63.25, 38.85, 1.1],
+      [-78, -40, -0.3],
       [36, -50, 0.9],
     ];
     for (const [cx, cz, rot] of sites) {
+      // Global road clearance for all stone ruins, plus a strict 15-unit Sunvale crop-garden exclusion.
+      if (this.distanceToAnyRoad(cx, cz) < 6.0) continue;
+      if (Math.hypot(cx - SUNVALE.wheatField.x, cz - SUNVALE.wheatField.z) < 15.0) continue;
       const group = new THREE.Group();
       group.position.set(cx, 0, cz);
       group.rotation.y = rot;
@@ -1415,6 +3112,11 @@ export class World {
         mesh.receiveShadow = true;
         mesh.castShadow = false;
         group.add(mesh);
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const wx = cx + x * cosR + z * sinR;
+        const wz = cz - x * sinR + z * cosR;
+        this.colliders.push({ x: wx, z: wz, radius: Math.max(w, d) / 2 * 0.85, tag: 'ruin-block' });
       };
       // Broken back wall and two side stubs.
       addBlock(4.6, 2.2, 0.55, 0, 1.1, -2.1);
@@ -1436,10 +3138,143 @@ export class World {
     // Central northern crossroads: weathered Stone Ruins with a glowing Prayer Altar.
     const altar = STATION_BY_ID.get('altar');
     if (altar) this.buildPrayerAltar(altar.x, altar.z);
+    this.buildOldWatchtowerRuins();
   }
 
-  /** Weathered stone ruins and interactive Prayer Altar at the northern crossroads. */
+  /** Clean carved limestone Prayer Altar: circular dais, rune-trimmed table, two columns. */
   private buildPrayerAltar(ax: number, az: number): void {
+    const stoneMap = this.shared.stoneMats[0].map;
+    const stone = gameMaterial(0xb9b2a0, { map: stoneMap, roughness: 0.9 });
+    const pale = gameMaterial(0xd0c9b5, { map: stoneMap, roughness: 0.88 });
+    const dark = gameMaterial(0x817b6d, { map: stoneMap, roughness: 0.94 });
+    const rune = gameMaterial(0x38bdf8, { emissive: 0x0e7fb5, emissiveIntensity: 1.1, roughness: 0.3 });
+    const gold = gameMaterial(0xf4c95a, { roughness: 0.35, metalness: 0.55, emissive: 0xc98a1f, emissiveIntensity: 0.85 });
+    const group = new THREE.Group();
+    group.name = 'PrayerAltar'; group.position.set(ax, 0, az); this.root.add(group);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo, mat); mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); mesh.receiveShadow = true; group.add(mesh); return mesh;
+    };
+    const plaza = add(new THREE.CircleGeometry(7.5, 36), gameMaterial(0x9c9688, { map: stoneMap, ...GROUND_OVERLAY_OFFSET }), 0, ROAD_Y + 0.011, 0, -Math.PI / 2);
+    plaza.renderOrder = -2;
+    // Flat circular dais radius 3.2, height 0.22.
+    add(new THREE.CylinderGeometry(3.2, 3.2, 0.22, 24), pale, 0, 0.11, 0);
+    // Single carved rectangular altar table 2.2 x 1.2 x 1.1 with recessed cyan rune trim.
+    add(new THREE.BoxGeometry(2.2, 1.1, 1.2), stone, 0, 0.77, 0);
+    add(new THREE.BoxGeometry(2.3, 0.14, 1.3), pale, 0, 1.39, 0);
+    add(new THREE.BoxGeometry(1.78, 0.16, 0.8), dark, 0, 1.17, 0.2);
+    add(new THREE.BoxGeometry(1.68, 0.09, 0.7), rune, 0, 1.2, 0.212);
+    add(new THREE.BoxGeometry(1.9, 0.07, 0.1), rune, 0, 0.7, 0.61);
+    add(new THREE.BoxGeometry(0.1, 0.07, 0.95), rune, 1.11, 0.7, 0);
+    add(new THREE.BoxGeometry(0.1, 0.07, 0.95), rune, -1.11, 0.7, 0);
+    // Floating golden/cyan star emblem above the table.
+    const star = add(new THREE.OctahedronGeometry(0.36, 0), gold, 0, 2.3, 0); star.scale.set(0.8, 1.35, 0.8);
+    const halo = add(new THREE.RingGeometry(0.52, 0.66, 24), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.65, toneMapped: false, fog: false, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }), 0, 2.3, 0, -Math.PI / 2);
+    halo.renderOrder = 5; void star;
+    // Two neat flanking stone columns.
+    for (const side of [-1, 1]) {
+      add(new THREE.BoxGeometry(0.72, 0.28, 0.72), dark, side * 2.15, 0.36, 0);
+      add(new THREE.CylinderGeometry(0.26, 0.3, 2.6, 10), pale, side * 2.15, 1.8, 0);
+      add(new THREE.BoxGeometry(0.78, 0.24, 0.78), stone, side * 2.15, 3.22, 0);
+      this.colliders.push({ x: ax + side * 2.15, z: az, radius: 0.52, tag: 'altar-column' });
+    }
+    this.colliders.push({ x: ax, z: az, radius: 1.2, tag: 'altar' });
+  }
+
+  /** Old Watchtower Ruins at (8,-125): overlook tower, courtyard, chest and brazier. */
+  private buildOldWatchtowerRuins(): void {
+    const tx = 8;
+    const tz = -125;
+    const stoneMap = getPbrTexture('brokenBrick') ?? this.shared.stoneMats[0].map;
+    const mossMap = getPbrTexture('mossyBrick') ?? stoneMap;
+    // Lightened weathered grey-stone tint (#a3adb8) so the tower reads clearly.
+    const stoneTint = 0xa3adb8;
+    const limestone = gameMaterial(stoneTint, { map: stoneMap, roughness: 0.88, metalness: 0.05 });
+    const darkStone = gameMaterial(0x96a2ae, { map: stoneMap, roughness: 0.88, metalness: 0.05 });
+    const moss = gameMaterial(stoneTint, { map: mossMap, roughness: 0.88, metalness: 0.05 });
+    const group = new THREE.Group();
+    group.name = 'OldWatchtowerRuins';
+    group.position.set(tx, 0, tz);
+    this.root.add(group);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo, mat); mesh.position.set(x, y, z); mesh.rotation.y = ry; mesh.receiveShadow = true; group.add(mesh); return mesh;
+    };
+    // Circular mossy cobblestone courtyard radius 8.5.
+    const court = add(new THREE.CircleGeometry(8.5, 32), moss, 0, ROAD_Y + 0.012, 0, 0);
+    court.rotation.x = -Math.PI / 2; court.renderOrder = -2;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TAU;
+      add(new THREE.BoxGeometry(2.0, 0.06, 1.1), i % 2 ? limestone : darkStone, Math.cos(a) * 4.9, ROAD_Y + 0.03, Math.sin(a) * 4.9, -a);
+    }
+    // Octagonal weathered tower base radius 3.8 height 6.5, with arched doorway facing south.
+    add(new THREE.CylinderGeometry(3.8, 4.0, 6.5, 8), limestone, 0, 3.25, 0, Math.PI / 8);
+    // Doorway arch and dark oak door recessed flush into the front wall (zero gap).
+    const doorOak = gameMaterial(0x3a2415, { roughness: 0.84, metalness: 0.02 });
+    const doorPlank = gameMaterial(0x27170d, { roughness: 0.9 });
+    add(new THREE.BoxGeometry(1.82, 2.68, 0.18), doorOak, 0, 1.34, 3.68);
+    for (const px of [-0.46, 0, 0.46]) add(new THREE.BoxGeometry(0.035, 2.56, 0.035), doorPlank, px, 1.34, 3.785);
+    add(new THREE.BoxGeometry(1.62, 0.06, 0.04), doorPlank, 0, 2.52, 3.79);
+    add(new THREE.BoxGeometry(1.62, 0.06, 0.04), doorPlank, 0, 0.62, 3.79);
+    const ring = add(new THREE.TorusGeometry(0.1, 0.025, 6, 12), gameMaterial(0x4b5563, { roughness: 0.4, metalness: 0.75 }), 0.48, 1.32, 3.82);
+    void ring;
+    for (const side of [-1, 1]) {
+      add(new THREE.BoxGeometry(0.28, 2.78, 0.46), darkStone, side * 1.06, 1.39, 3.66);
+      add(new THREE.BoxGeometry(0.38, 0.2, 0.52), limestone, side * 1.06, 2.78, 3.66);
+    }
+    const arch = add(new THREE.TorusGeometry(1.05, 0.17, 8, 18, Math.PI), darkStone, 0, 2.78, 3.66);
+    arch.scale.y = 1.05;
+    add(new THREE.BoxGeometry(0.4, 0.34, 0.52), limestone, 0, 3.92, 3.66);
+    add(new THREE.BoxGeometry(2.56, 0.16, 0.56), limestone, 0, 0.08, 3.72);
+    // Two dark wrought-iron entrance torch stands with amber flames, grounded at y = 0.
+    const standIron = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 });
+    const amberFlame = gameMaterial(0xffb347, { emissive: 0xff7a1a, emissiveIntensity: 1.65, roughness: 0.35 });
+    const flameCore = gameMaterial(0xffe8a8, { emissive: 0xffc45c, emissiveIntensity: 1.8, roughness: 0.3 });
+    for (const side of [-1, 1]) {
+      const sx = side * 1.58;
+      const sz = 3.96;
+      add(new THREE.BoxGeometry(0.38, 0.12, 0.38), standIron, sx, 0.06, sz);
+      add(new THREE.BoxGeometry(0.28, 0.08, 0.28), standIron, sx, 0.16, sz);
+      add(new THREE.CylinderGeometry(0.05, 0.075, 1.38, 8), standIron, sx, 0.88, sz);
+      add(new THREE.TorusGeometry(0.16, 0.025, 5, 10), standIron, sx, 1.45, sz).rotation.x = Math.PI / 2;
+      add(new THREE.CylinderGeometry(0.2, 0.13, 0.2, 8), standIron, sx, 1.56, sz);
+      add(new THREE.CylinderGeometry(0.11, 0.08, 0.14, 7), standIron, sx, 1.7, sz);
+      const flame = add(new THREE.ConeGeometry(0.17, 0.46, 7), amberFlame, sx, 1.94, sz);
+      flame.scale.set(0.9, 1.15, 0.9);
+      add(new THREE.ConeGeometry(0.085, 0.26, 6), flameCore, sx, 1.88, sz);
+      this.colliders.push({ x: tx + sx, z: tz + sz, radius: 0.26, tag: 'watchtower-torch-stand' });
+    }
+    // Broken crenellated battlements on top.
+    for (let i = 0; i < 8; i++) {
+      if (i === 2 || i === 6) continue;
+      const a = (i / 8) * TAU + Math.PI / 8;
+      const h = 0.7 + (i % 3) * 0.22;
+      add(new THREE.BoxGeometry(1.5, h, 0.55), i % 2 ? limestone : moss, Math.cos(a) * 3.65, 6.5 + h * 0.5, Math.sin(a) * 3.65, -a + Math.PI / 2);
+    }
+    // Lookout platform, interior stairs and loot chest + ancient brazier.
+    add(new THREE.CylinderGeometry(3.5, 3.5, 0.25, 8), limestone, 0, 6.6, 0, Math.PI / 8);
+    for (let i = 0; i < 7; i++) add(new THREE.BoxGeometry(1.5, 0.28, 0.55), darkStone, 0.5, 0.5 + i * 0.85, 1.8 - i * 0.48);
+    const chest = add(new THREE.BoxGeometry(0.95, 0.62, 0.62), gameMaterial(0x7a4a24, { roughness: 0.75 }), 1.2, 6.98, -1.2);
+    add(new THREE.BoxGeometry(0.3, 0.2, 0.08), gameMaterial(0xe6c04a, { roughness: 0.35, metalness: 0.6 }), 1.2, 7.05, -0.86);
+    void chest;
+    const brazier = add(new THREE.CylinderGeometry(0.42, 0.55, 0.85, 8), darkStone, -1.5, 7.06, -0.8);
+    void brazier;
+    add(new THREE.ConeGeometry(0.34, 0.8, 6), gameMaterial(0x38bdf8, { emissive: 0x0e7fb5, emissiveIntensity: 1.1, roughness: 0.4 }), -1.5, 7.78, -0.8);
+    // Surrounding broken wall segments, fallen pillars and short dirt trail spur.
+    for (const [wx, wz, ww, wrot] of [[-6, -4, 3.4, 0.5], [6.6, -2.5, 2.8, -0.4], [5.4, 5.6, 2.4, 1.1], [-5.8, 4.8, 3.0, -0.9]] as const) {
+      // Center at height/2 so every ruined low wall has box.min.y = 0.
+      const wall = add(new THREE.BoxGeometry(ww, 1.25, 0.55), moss, wx, 0.625, wz, wrot);
+      wall.geometry.computeBoundingBox();
+      this.colliders.push({ x: tx + wx, z: tz + wz, radius: Math.max(ww, 0.55) / 2 * 0.85, tag: 'watchtower-wall' });
+    }
+    const fallenPillar = add(new THREE.CylinderGeometry(0.32, 0.36, 2.4, 7), limestone, -5.2, 1.2, -1.6, 0.3);
+    fallenPillar.rotation.z = 1.32;
+    this.colliders.push({ x: tx - 5.2, z: tz - 1.6, radius: 2.4 / 2 * 0.85, tag: 'watchtower-pillar' });
+    const spur = add(new THREE.PlaneGeometry(2.6, 9.0), this.roadMat, 0, ROAD_Y + 0.004, -13.2, 0);
+    spur.rotation.x = -Math.PI / 2;
+    this.colliders.push({ x: tx, z: tz, radius: 3.9, tag: 'watchtower' });
+  }
+
+  /** Legacy stacked-brick Prayer Altar (kept only for reference; unused). */
+  private buildLegacyPrayerAltar(ax: number, az: number): void {
     const altarMap = this.shared.stoneMats[0].map;
     const texturedStone = (color: number): THREE.MeshLambertMaterial =>
       gameMaterial(color, { map: altarMap });
@@ -1465,7 +3300,11 @@ export class World {
       return mesh;
     };
 
-    // Two-step circular dais.
+    // Round stone shrine plaza (radius 7.5) with a raised two-step circular dais.
+    const plazaMat = gameMaterial(0x9c9688, { map: altarMap, ...GROUND_OVERLAY_OFFSET });
+    const plaza = add(new THREE.CircleGeometry(7.5, 36), plazaMat, 0, ROAD_Y + 0.011, 0, -Math.PI / 2, 0, 0);
+    plaza.receiveShadow = true;
+    plaza.renderOrder = -2;
     add(new THREE.CylinderGeometry(3.1, 3.4, 0.22, 12), darkStone, 0, 0.11, 0);
     add(new THREE.CylinderGeometry(2.4, 2.65, 0.2, 12), stone, 0, 0.3, 0);
     // Cracked floor slabs around the dais.
@@ -1516,6 +3355,17 @@ export class World {
     this.colliders.push({ x: ax + 2.7, z: az + 0.3, radius: 0.55, tag: 'ruin' });
     this.colliders.push({ x: ax, z: az, radius: 1.15, tag: 'altar' });
 
+    // Two flanking carved-stone braziers with glowing cyan rune fire.
+    for (const side of [-1, 1]) {
+      const bx = side * 1.95;
+      const bz = 0.75;
+      add(new THREE.CylinderGeometry(0.34, 0.44, 0.8, 8), darkStone, bx, 0.4, bz);
+      add(new THREE.CylinderGeometry(0.46, 0.34, 0.24, 8), stone, bx, 0.9, bz);
+      add(new THREE.CylinderGeometry(0.36, 0.36, 0.06, 8), flameMat, bx, 1.04, bz).renderOrder = 5;
+      const bf = add(new THREE.ConeGeometry(0.22, 0.55, 6), flameMat, bx, 1.34, bz);
+      bf.renderOrder = 5;
+      add(new THREE.ConeGeometry(0.1, 0.32, 5), flameCoreMat, bx, 1.26, bz).renderOrder = 5;
+    }
     // Four pale-blue prayer candles on the altar corners.
     for (const [cx, cz] of [[-0.78, 0.42], [0.78, 0.42], [-0.78, -0.42], [0.78, -0.42]] as Array<[number, number]>) {
       add(new THREE.CylinderGeometry(0.09, 0.11, 0.34, 6), paleStone, cx, 1.6, cz);
@@ -1533,7 +3383,10 @@ export class World {
   /** Fenced Livestock Pasture with hay bales, trough, open shelter and roaming animals. */
   private buildPasture(): void {
     const { x: cx, z: cz, halfW, halfD } = PASTURE;
-    const { minX, maxX, minZ, maxZ } = { minX: cx - halfW, maxX: cx + halfW, minZ: cz - halfD, maxZ: cz + halfD };
+    const { minX, maxX, minZ } = { minX: cx - halfW, maxX: cx + halfW, minZ: cz - halfD };
+    // South fence pulled 8 units north so the east-west dirt road runs cleanly south of it.
+    const maxZ = PASTURE_SOUTH_Z;
+    const usedHalfD = maxZ - cz;
     const gateHalf = 2.15;
     // Solid continuous capsule segments along every rail; no gaps except the gate.
     const fenceCollider = (x1: number, z1: number, x2: number, z2: number): void => {
@@ -1562,10 +3415,11 @@ export class World {
       [cx + gateHalf, maxZ, maxX, maxZ], // south-east panel
     ];
     for (const [x1, z1, x2, z2] of sides) {
-      this.buildFence(x1, z1, x2, z2);
+      // Force pasture panels so the widened river clearance never drops the SW rail.
+      this.buildFence(x1, z1, x2, z2, true);
       fenceCollider(x1, z1, x2, z2);
     }
-    // Gate posts with glowing lantern caps.
+    // Gate posts with glowing lantern caps; leaves swing fully open (90°).
     const wood = this.shared.barkDark;
     const gold = gameMaterial(0xf2c65c, { roughness: 0.4, metalness: 0.5, emissive: 0x8a5c12, emissiveIntensity: 0.35 });
     for (const side of [-1, 1]) {
@@ -1574,7 +3428,37 @@ export class World {
       shadowMesh(this.root, new THREE.ConeGeometry(0.28, 0.36, 4), this.shared.plankMats[1], gx, 2.28, maxZ).rotation.y = Math.PI / 4;
       shadowMesh(this.root, new THREE.BoxGeometry(0.2, 0.2, 0.2), gold, gx, 2.02, maxZ + 0.22);
       this.colliders.push({ x: gx, z: maxZ, radius: 0.42, tag: 'pasture-gate' });
+      // Swung-open wooden gate leaf hinged on each gatepost.
+      const hinge = new THREE.Group();
+      hinge.position.set(gx, 0, maxZ);
+      // Rotate each gate leaf 90 degrees open along the fence line so the
+      // 4.0-unit doorway stays completely clear between the two gateposts.
+      hinge.rotation.y = -side * 1.57;
+      this.root.add(hinge);
+      const leafW = gateHalf;
+      for (const y of [0.48, 0.92]) {
+        shadowMesh(hinge, new THREE.BoxGeometry(0.09, 0.1, leafW), this.shared.plankMats[1], 0, y, -leafW * 0.5);
+      }
+      for (const oz of [-0.18, -leafW * 0.5, -leafW + 0.18]) {
+        shadowMesh(hinge, new THREE.BoxGeometry(0.1, 1.08, 0.1), wood, 0, 0.56, oz);
+      }
+      shadowMesh(hinge, new THREE.BoxGeometry(0.12, 0.14, leafW + 0.12), this.shared.plankMats[2], 0, 1.04, -leafW * 0.5);
     }
+    // Short 3.5-unit dirt threshold from the open gate south to the bridge landing.
+    // It stops at the bank and never crosses the river water.
+    const padNorth = 13.6;
+    const padLen = padNorth - maxZ;
+    const gatePad = new THREE.Mesh(new THREE.PlaneGeometry(3.5, padLen), this.roadMat);
+    const gatePadUv = gatePad.geometry.getAttribute('uv');
+    for (let i = 0; i < gatePadUv.count; i++) {
+      gatePadUv.setXY(i, (cx + (gatePadUv.getX(i) - 0.5) * 3.5) * 0.22, (maxZ + padLen / 2 + (gatePadUv.getY(i) - 0.5) * padLen) * 0.22);
+    }
+    gatePadUv.needsUpdate = true;
+    gatePad.rotation.x = -Math.PI / 2;
+    gatePad.position.set(cx, ROAD_Y + 0.002, maxZ + padLen / 2);
+    gatePad.name = 'PastureGateThreshold';
+    gatePad.receiveShadow = true;
+    this.root.add(gatePad);
 
     // Worn meadow patch and dirt trails inside the fence (unlit baked tints).
     const meadowMat = new THREE.MeshBasicMaterial({
@@ -1587,15 +3471,15 @@ export class World {
       map: this.roadMat.map,
       ...GROUND_OVERLAY_OFFSET,
     });
-    const patchGeo = new THREE.PlaneGeometry(halfW * 2 - 0.4, halfD * 2 - 0.4);
+    const patchGeo = new THREE.PlaneGeometry(halfW * 2 - 0.4, usedHalfD * 2 - 0.4);
     const patchUv = patchGeo.getAttribute('uv');
     for (let i = 0; i < patchUv.count; i++) {
-      patchUv.setXY(i, (patchUv.getX(i) * (halfW * 2)) / 7, (patchUv.getY(i) * (halfD * 2)) / 7);
+      patchUv.setXY(i, (patchUv.getX(i) * (halfW * 2)) / 7, (patchUv.getY(i) * (usedHalfD * 2)) / 7);
     }
     patchUv.needsUpdate = true;
     const patch = new THREE.Mesh(patchGeo, meadowMat);
     patch.rotation.x = -Math.PI / 2;
-    patch.position.set(cx, ROAD_Y, cz);
+    patch.position.set(cx, ROAD_Y, (minZ + maxZ) / 2);
     patch.receiveShadow = true;
     patch.name = 'PastureMeadow';
     patch.renderOrder = -2;
@@ -1610,53 +3494,36 @@ export class World {
       this.root.add(worn);
     }
 
-    // Hay bales stacked along the west and north edges.
-    const hay = gameMaterial(0xd9b75c, { roughness: 0.95 });
-    const hayDark = gameMaterial(0xb38f3f, { roughness: 0.95 });
-    const baleGeo = new THREE.CylinderGeometry(0.55, 0.55, 1.0, 8);
-    const bales: Array<[number, number, number, number]> = [
-      [minX + 1.3, minZ + 1.5, 0, 0],
-      [minX + 1.35, minZ + 2.65, 0.1, 0],
-      [minX + 1.3, minZ + 1.5, 1.0, 0.9],
-      [maxX - 1.5, minZ + 1.4, 0, 0],
-      [maxX - 2.65, minZ + 1.5, 0.08, 0],
-      [maxX - 1.55, minZ + 1.4, 1.0, 0.8],
-    ];
-    for (const [bx, bz, by, rot] of bales) {
-      const bale = shadowMesh(this.root, baleGeo, hay, bx, 0.57 + by, bz);
-      bale.rotation.z = Math.PI / 2;
-      bale.rotation.y = rot;
-      const band = shadowMesh(this.root, new THREE.CylinderGeometry(0.57, 0.57, 0.14, 8), hayDark, bx, 0.57 + by, bz);
-      band.rotation.z = Math.PI / 2;
-      band.rotation.y = rot;
+    // Loaded GLB round hay bales stacked inside the north-west and north-east corners.
+    for (const bale of PASTURE_BALES_NORTH) {
+      addAssetPropMesh(this.root, 'hayRound', bale.x, bale.lift, bale.z, bale.rot, 1.0);
     }
-    this.colliders.push({ x: minX + 1.35, z: minZ + 2.0, radius: 1.25, tag: 'hay-bale' });
-    this.colliders.push({ x: maxX - 2.0, z: minZ + 1.5, radius: 1.35, tag: 'hay-bale' });
+    const nwBale = PASTURE_BALES_NORTH[0];
+    const neBale = PASTURE_BALES_NORTH[3];
+    this.colliders.push({ x: nwBale.x, z: nwBale.z + 0.55, radius: 1.25, tag: 'hay-bale' });
+    this.colliders.push({ x: neBale.x, z: neBale.z + 0.55, radius: 1.35, tag: 'hay-bale' });
 
-    // Water trough near the centre-north of the field.
-    const troughX = cx + 2.2;
-    const troughZ = cz - 3.3;
-    shadowMesh(this.root, new THREE.BoxGeometry(2.3, 0.55, 0.85), this.shared.plankMats[0], troughX, 0.34, troughZ);
-    shadowMesh(this.root, new THREE.BoxGeometry(2.0, 0.08, 0.58), gameMaterial(0x4d7f8a, { roughness: 0.3, metalness: 0.1 }), troughX, 0.62, troughZ);
-    for (const sx of [-1, 1]) {
-      shadowMesh(this.root, new THREE.BoxGeometry(0.18, 0.18, 0.95), this.shared.logMat, troughX + sx * 0.96, 0.07, troughZ);
-    }
+    // Loaded GLB wooden water trough near the centre-north of the field.
+    const troughX = PASTURE_MEADOW_TROUGH.x;
+    const troughZ = PASTURE_MEADOW_TROUGH.z;
+    addAssetPropMesh(this.root, 'woodTrough', troughX, 0.02, troughZ, 0, 1.0);
     this.colliders.push({ x: troughX, z: troughZ, radius: 1.15, tag: 'trough' });
 
-    // Open-sided timber shelter along the north fence.
-    const shelterX = cx - 2.6;
-    const shelterZ = minZ + 2.25;
+    // Open-sided timber shelter set well inside the north fence.
+    const shelterX = PASTURE_SHELTER.x;
+    const shelterZ = PASTURE_SHELTER.z;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        shadowMesh(this.root, new THREE.CylinderGeometry(0.09, 0.11, 1.85, 5), this.shared.logMat, shelterX + sx * 1.25, 0.92, shelterZ + sz * 0.85);
+        shadowMesh(this.root, new THREE.CylinderGeometry(0.09, 0.11, 1.85, 5), this.shared.weatheredTimberMat, shelterX + sx * 1.25, 0.925, shelterZ + sz * 0.85);
       }
     }
     const roof = shadowMesh(this.root, new THREE.BoxGeometry(3.3, 0.16, 2.5), this.shared.roofThatch, shelterX, 1.92, shelterZ);
     roof.rotation.z = 0.07;
-    shadowMesh(this.root, new THREE.BoxGeometry(3.1, 0.16, 0.2), this.shared.logMat, shelterX, 1.68, shelterZ - 0.85);
-    shadowMesh(this.root, new THREE.BoxGeometry(0.2, 0.16, 2.2), this.shared.logMat, shelterX - 1.2, 1.68, shelterZ);
-    shadowMesh(this.root, new THREE.BoxGeometry(0.2, 0.16, 2.2), this.shared.logMat, shelterX + 1.2, 1.68, shelterZ);
-    shadowMesh(this.root, new THREE.BoxGeometry(2.6, 0.3, 1.5), hayDark, shelterX, 0.17, shelterZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(3.1, 0.16, 0.2), this.shared.weatheredTimberMat, shelterX, 1.68, shelterZ - 0.85);
+    shadowMesh(this.root, new THREE.BoxGeometry(0.2, 0.16, 2.2), this.shared.weatheredTimberMat, shelterX - 1.2, 1.68, shelterZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(0.2, 0.16, 2.2), this.shared.weatheredTimberMat, shelterX + 1.2, 1.68, shelterZ);
+    addAssetPropMesh(this.root, 'hayRect', shelterX - 0.5, 0.02, shelterZ, 0.04, 1.5);
+    addAssetPropMesh(this.root, 'hayRect', shelterX + 0.52, 0.02, shelterZ, -0.05, 1.5);
   }
 
   private buildVillageLamps(): void { buildVillageLamps.call(this as unknown as WorldBuilderThis); }
@@ -1669,19 +3536,15 @@ export class World {
   // Fishing spots
   // ---------------------------------------------------------------------------
 
-  private buildFishSpot(spot: FishingSpotDef): void {
-    const info = FISH_INFO[spot.fish];
-    const root = new THREE.Group();
-    root.position.set(spot.x, 0, spot.z);
-    root.rotation.y = spot.facing;
-    root.name = spot.id;
-    this.root.add(root);
-    const visual = new THREE.Group();
-    const depletedVisual = new THREE.Group();
-    root.add(visual, depletedVisual);
-
+  /** Wooden fishing docks stay as scenery; fixed fishing-spot nodes are removed. */
+  private buildDock(spot: FishingSpotDef): void {
     const placement = dockPlacement(spot);
     if (placement) {
+      const root = new THREE.Group();
+      root.position.set(spot.x, 0, spot.z);
+      root.rotation.y = spot.facing;
+      root.name = spot.id;
+      this.root.add(root);
       // Start the deck right at the bank and run it out over the water.
       const dock = new THREE.Group();
       dock.name = `${spot.id}-Dock`;
@@ -1690,27 +3553,38 @@ export class World {
       dock.rotation.y = placement.angle;
       this.root.add(dock);
       const ironMat = gameMaterial(0x3a4148, { roughness: 0.42, metalness: 0.65 });
+      // Landward timber ramp slopes from the dry grass bank (1.5+ units inland)
+      // up onto the dock deck, with two short pilings bedded into the bank.
+      const ramp = shadowMesh(dock, new THREE.BoxGeometry(1.3, 0.07, 1.28), this.shared.weatheredTimberMat, 0.65, 0.05, 0);
+      ramp.rotation.z = -0.102;
+      for (const rz of [-0.5, 0.5]) {
+        shadowMesh(dock, new THREE.BoxGeometry(1.18, 0.09, 0.1), this.shared.logMat, 0.62, 0.015, rz).rotation.z = -0.102;
+      }
+      for (const pz of [-0.64, 0.64]) {
+        shadowMesh(dock, new THREE.CylinderGeometry(0.08, 0.1, 1.15, 5), this.shared.logMat, 0.38, -0.24, pz);
+      }
       const dockPosts: Array<[number, number]> = [];
-      for (let i = 0; i < 4; i++) {
+      // Seven planks extend the dock a full 6+ units out over the lake.
+      for (let i = 0; i < 7; i++) {
         const px = -0.5 - i * 0.99;
-        const plank = shadowMesh(dock, new THREE.BoxGeometry(0.88, 0.1, 1.15), i % 2 ? this.shared.plankMats[0] : this.shared.plankMats[1], px, 0.1, 0);
+        const plank = shadowMesh(dock, new THREE.BoxGeometry(0.88, 0.1, 1.3), this.shared.weatheredTimberMat, px, 0.1, 0);
         plank.rotation.y = i % 2 ? 0.03 : -0.03;
         // Iron brackets and bolts holding each deck plank to the cross-beams.
-        for (const bz of [-0.43, 0.43]) {
+        for (const bz of [-0.48, 0.48]) {
           shadowMesh(dock, new THREE.BoxGeometry(0.18, 0.045, 0.24), ironMat, px, 0.172, bz);
           shadowMesh(dock, new THREE.BoxGeometry(0.07, 0.06, 0.07), ironMat, px, 0.195, bz).rotation.y = Math.PI / 4;
         }
       }
       // Cross-beams under the planks plus an iron end bracket.
-      for (const bx of [-1.18, -2.46, -3.34]) {
-        shadowMesh(dock, new THREE.BoxGeometry(0.18, 0.15, 1.28), this.shared.logMat, bx, 0.025, 0);
+      for (const bx of [-1.18, -2.46, -3.9, -5.3, -6.3]) {
+        shadowMesh(dock, new THREE.BoxGeometry(0.18, 0.15, 1.44), this.shared.logMat, bx, 0.025, 0);
       }
-      shadowMesh(dock, new THREE.BoxGeometry(0.16, 0.12, 1.25), this.shared.logMat, -3.86, 0.02, 0);
-      shadowMesh(dock, new THREE.BoxGeometry(0.12, 0.18, 0.28), ironMat, -3.8, 0.14, 0);
+      shadowMesh(dock, new THREE.BoxGeometry(0.16, 0.12, 1.4), this.shared.logMat, -6.72, 0.02, 0);
+      shadowMesh(dock, new THREE.BoxGeometry(0.12, 0.18, 0.28), ironMat, -6.66, 0.14, 0);
       const dockCos = Math.cos(dock.rotation.y);
       const dockSin = Math.sin(dock.rotation.y);
-      for (const pz of [-0.62, 0.62]) {
-        for (const px of [-0.72, -2.05, -3.72]) {
+      for (const pz of [-0.67, 0.67]) {
+        for (const px of [-0.72, -2.05, -3.9, -5.3, -6.35]) {
           shadowMesh(dock, new THREE.CylinderGeometry(0.085, 0.11, 1.25, 5), this.shared.logMat, px, -0.22, pz);
           shadowMesh(dock, new THREE.BoxGeometry(0.24, 0.07, 0.24), ironMat, px, 0.16, pz);
           const postWx = dock.position.x + px * dockCos + pz * dockSin;
@@ -1723,7 +3597,9 @@ export class World {
       if (this.waterFoamMat && dockPosts.length > 0) {
         const fPos: number[] = [];
         const fUv: number[] = [];
-        const foamY = WATER_Y + 0.006;
+        // Vertices stay in dock-local space (the mesh is a child of the dock
+        // group), with the waterline converted to the dock's local height.
+        const foamY = LAKE_WATER_Y + 0.006 - dock.position.y;
         for (const [px, pz] of dockPosts) {
           const segs = 8;
           const inner = 0.14;
@@ -1755,81 +3631,6 @@ export class World {
         dock.add(dockFoam);
       }
     }
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: info.color,
-      transparent: true,
-      opacity: 0.78,
-      toneMapped: false,
-      fog: false,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.78, 1.06, 22), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.12;
-    ring.renderOrder = 4;
-    visual.add(ring);
-    const innerMat = new THREE.MeshBasicMaterial({ color: 0xc8fff8, transparent: true, opacity: 0.55, toneMapped: false, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-    const inner = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.46, 16), innerMat);
-    inner.rotation.x = -Math.PI / 2;
-    inner.position.y = 0.13;
-    inner.renderOrder = 4;
-    visual.add(inner);
-
-    const fishMat = gameMaterial(info.color, { roughness: 0.48, metalness: 0.2, emissive: info.color, emissiveIntensity: 0.25 });
-    const fish = shadowMesh(visual, new THREE.OctahedronGeometry(0.3, 0), fishMat, 0.05, 0.44, 0);
-    fish.scale.set(0.32, 0.58, 1.0);
-    fish.rotation.set(0.45, 0.4, 0);
-    const tail = shadowMesh(visual, new THREE.ConeGeometry(0.14, 0.3, 4), fishMat, 0.05, 0.55, -0.36);
-    tail.rotation.x = -1.1;
-    for (const side of [-1, 1]) {
-      shadowMesh(visual, new THREE.ConeGeometry(0.055, 0.42, 4), fishMat, 0.05 + side * 0.14, 0.57, 0.13).rotation.z = side * 0.9;
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = 0.9 + i * 0.5;
-      const reed = shadowMesh(visual, new THREE.ConeGeometry(0.035, 0.72 + (i % 2) * 0.24, 4), gameMaterial(0x6d8a55, { roughness: 0.95 }), Math.cos(a) * 1.04, 0.4, Math.sin(a) * 1.04);
-      reed.rotation.z = (i % 2 ? 1 : -1) * 0.1;
-    }
-
-    this.compressFishVisual(visual);
-
-    const dryRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.68, 0.84, 18),
-      new THREE.MeshLambertMaterial({ color: 0x74949a, transparent: true, opacity: 0.35 }),
-    );
-    dryRing.rotation.x = -Math.PI / 2;
-    dryRing.position.y = 0.11;
-    depletedVisual.add(dryRing);
-    depletedVisual.visible = false;
-
-    const node: ResourceNode = {
-      id: spot.id,
-      kind: 'fish',
-      oreTier: 'none',
-      treeKind: 'none',
-      fishKind: info.kind,
-      name: info.spotName,
-      x: spot.x,
-      z: spot.z,
-      radius: 0.95,
-      anchorY: 1.25,
-      hitsLeft: 1,
-      maxHits: 1,
-      depleted: false,
-      respawnAt: 0,
-      shake: 0,
-      scale: 1,
-      chunkIndex: this.chunkIndexAt(spot.x, spot.z),
-      root,
-      visual,
-      depletedVisual,
-      extraTop: ring,
-    };
-    this.fishingSpots.push(node);
-    this.allNodes.push(node);
-    this.nodeById.set(node.id, node);
   }
 
   // ---------------------------------------------------------------------------
@@ -1838,146 +3639,259 @@ export class World {
 
   private buildFactionVillages(): void {
     for (const building of FACTION_BUILDINGS) {
-      if (building.kind === 'dwarfHall') this.buildDwarfHall(building.x, building.z, building.rotation);
-      else if (building.kind === 'dwarfStore') this.buildDwarfStore(building.x, building.z, building.rotation);
-      else if (building.kind === 'treehouse') this.buildTreehouse(building.x, building.z, building.radius, building.rotation);
-      else this.buildTentProp(building.x, building.z, building.rotation);
-      if (building.kind === 'dwarfHall' || building.kind === 'dwarfStore' || building.kind === 'rangerShed') {
-        // Solid wall capsule along the building's long local X axis.
-        const half = building.radius * 0.55;
-        const dx = Math.cos(building.rotation) * half;
-        const dz = -Math.sin(building.rotation) * half;
-        this.colliders.push({
-          x: building.x - dx,
-          z: building.z - dz,
-          x2: building.x + dx,
-          z2: building.z + dz,
-          radius: building.radius * 0.8,
-          tag: `faction-${building.id}`,
-        });
-      } else {
-        this.colliders.push({
+      if (building.enterable) {
+        const enterableKinds: Partial<Record<string, EnterableKind>> = {
+          dwarfHall: 'dwarfHall', dwarfBank: 'dwarfBank', dwarfProvision: 'dwarfProvision',
+          dwarfWorkshop: 'dwarfWorkshop', rangerShed: 'fletching', tavern: 'tavern', crossroadsHall: 'dwarfHall',
+        };
+        const kind = enterableKinds[building.kind] ?? 'dwarfHall';
+        buildEnterableBuilding.call(this as unknown as WorldBuilderThis, {
+          id: building.id,
+          kind,
           x: building.x,
           z: building.z,
-          radius: building.kind === 'treehouse' ? 1.5 : building.radius,
-          tag: `faction-${building.id}`,
+          rotation: building.rotation,
+          width: building.width ?? 14,
+          depth: building.depth ?? 12,
         });
+        continue;
       }
+      const campStructure = building.kind === 'treehouse' || building.kind === 'tent' || building.kind === 'slayerTent';
+      const spot = campStructure ? this.roadSafePoint(building.x, building.z, 6.0) : { x: building.x, z: building.z };
+      if (building.kind === 'treehouse') this.buildTreehouse(spot.x, spot.z, building.radius, building.rotation);
+      else this.buildTentProp(spot.x, spot.z, building.rotation);
+      this.colliders.push({
+        x: spot.x,
+        z: spot.z,
+        radius: building.kind === 'treehouse' ? 1.5 : building.radius,
+        tag: `faction-${building.id}`,
+      });
     }
+    this.buildOutpostRoadsideProps();
     for (const station of STATIONS) {
+      if (Math.abs(station.x) > 400 || Math.abs(station.z) > 400) continue;
       if (VILLAGE_STATION_IDS.has(station.id) || GATE_STATION_IDS.has(station.id) || station.id === 'altar') continue;
+      if (DUNGEON_STATION_IDS.has(station.id)) {
+        // Dungeon entrances/exits are built by buildDungeonEntrances()/buildDungeons().
+        if (station.id !== 'relic_altar') {
+          const isEntrance = station.id.startsWith('enter_');
+          this.colliders.push({ x: station.x, z: station.z, radius: isEntrance ? 1.35 : 0.8, tag: `station-${station.id}` });
+        }
+        continue;
+      }
       this.buildFactionStationProp(station);
-      this.colliders.push({ x: station.x, z: station.z, radius: station.radius + 0.35, tag: `station-${station.id}` });
+      this.colliders.push({
+        x: station.x,
+        z: station.z,
+        radius: station.id === 'trial_obelisk' ? station.radius : station.radius + 0.35,
+        tag: `station-${station.id}`,
+      });
     }
   }
 
+  /**
+   * Open-air Adventurers' Guild courtyard around Guildmaster Thorne: no spiked
+   * fence, a PavingStones070 circular apron (radius 5.5), feathered dirt path
+   * south to the nearest bridge road, north arch + purple banner flanked by
+   * iron-bracket braziers, west notice board, east weapon rack + crate, and a
+   * completely clear 3.5-unit centre.
+   */
   private buildGuildYard(): void {
-    const { x: cx, z: cz, radius, gateX, gateZ } = GUILD_YARD;
-    const gateAngle = -Math.PI / 2;
-    const posts = 28;
-    const gapHalf = 0.205;
-    // Earth and cobble floor inside the fence.
-    const floorMat = this.shared.cobbleMats[1].clone();
-    floorMat.polygonOffset = true;
-    floorMat.polygonOffsetFactor = -2;
-    floorMat.polygonOffsetUnits = -6;
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(radius - 0.4, 28), floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(cx, FLOOR_Y, cz);
-    floor.receiveShadow = true;
-    floor.name = 'GuildYardFloor';
-    this.root.add(floor);
+    const { x, z, radius } = GUILD_YARD;
+    const stone = this.shared.stoneMats;
+    const ironMat = gameMaterial(0x334155, { roughness: 0.4, metalness: 0.7 });
+    const goldMat = gameMaterial(0xf2c65c, { emissive: 0xc98a1f, emissiveIntensity: 0.85, roughness: 0.4, metalness: 0.4 });
+    this.gateGlowMats.push(goldMat);
 
-    const ringPoints: Array<{ x: number; z: number; a: number }> = [];
-    for (let i = 0; i < posts; i++) {
-      const a = (i / posts) * TAU - Math.PI / 2 + Math.PI / posts;
-      const delta = Math.atan2(Math.sin(a - gateAngle), Math.cos(a - gateAngle));
-      if (Math.abs(delta) < gapHalf) continue;
-      const px = cx + Math.cos(a) * radius;
-      const pz = cz + Math.sin(a) * radius;
-      ringPoints.push({ x: px, z: pz, a });
-      const post = shadowMesh(this.root, new THREE.CylinderGeometry(0.13, 0.17, 1.55, 5), this.shared.barkDark, px, 0.77, pz);
-      post.rotation.y = a;
-      shadowMesh(this.root, new THREE.ConeGeometry(0.17, 0.28, 4), gameMaterial(0xf2c65c, { roughness: 0.4, metalness: 0.5 }), px, 1.68, pz).rotation.y = a * 2;
-      this.colliders.push({ x: px, z: pz, radius: 0.5, tag: 'guild-fence' });
-    }
-    for (let i = 0; i < ringPoints.length; i++) {
-      const a = ringPoints[i];
-      const b = ringPoints[(i + 1) % ringPoints.length];
-      const dist = Math.hypot(b.x - a.x, b.z - a.z);
-      // Skip the wrap-around pair across the gate opening.
-      const angleGap = Math.abs(Math.atan2(Math.sin(b.a - a.a), Math.cos(b.a - a.a)));
-      if (dist > radius * 0.9 || dist < 0.4 || angleGap > (TAU / posts) * 1.5) continue;
-      const midX = (a.x + b.x) / 2;
-      const midZ = (a.z + b.z) / 2;
-      const rail = shadowMesh(this.root, new THREE.BoxGeometry(0.09, 0.09, dist), this.shared.plankMats[1], midX, 0.62, midZ);
-      rail.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
-      const rail2 = shadowMesh(this.root, new THREE.BoxGeometry(0.09, 0.09, dist), this.shared.plankMats[1], midX, 1.08, midZ);
-      rail2.rotation.y = rail.rotation.y;
-      // Continuous solid rail collider between the two posts.
-      const parts = Math.max(1, Math.ceil(dist / 1.6));
-      for (let p = 0; p < parts; p++) {
-        const t0 = p / parts;
-        const t1 = (p + 1) / parts;
-        this.colliders.push({
-          x: a.x + (b.x - a.x) * t0,
-          z: a.z + (b.z - a.z) * t0,
-          x2: a.x + (b.x - a.x) * t1,
-          z2: a.z + (b.z - a.z) * t1,
-          radius: 0.26,
-          tag: 'guild-fence',
-        });
-      }
-    }
-    // Two stone gate posts with gold runes and a hanging guild banner.
-    for (const side of [-1, 1]) {
-      const gx = gateX + side * 1.75;
-      shadowMesh(this.root, new THREE.BoxGeometry(0.85, 0.5, 0.85), this.shared.stoneMats[1], gx, 0.25, gateZ);
-      shadowMesh(this.root, new THREE.BoxGeometry(0.62, 2.9, 0.62), this.shared.stoneMats[0], gx, 1.9, gateZ);
-      shadowMesh(this.root, new THREE.BoxGeometry(0.82, 0.28, 0.82), this.shared.stoneMats[2], gx, 3.45, gateZ);
-      const runeMat = gameMaterial(0xf2c65c, { emissive: 0xc98a1f, emissiveIntensity: 0.85, roughness: 0.4, metalness: 0.4 });
-      this.gateGlowMats.push(runeMat);
-      const rune = shadowMesh(this.root, new THREE.OctahedronGeometry(0.17, 0), runeMat, gx, 2.5, gateZ + 0.3);
-      rune.scale.set(0.8, 1.5, 0.35);
-      const rune2 = shadowMesh(this.root, new THREE.OctahedronGeometry(0.11, 0), runeMat, gx, 1.65, gateZ + 0.3);
-      rune2.scale.set(0.8, 1.2, 0.35);
-      this.colliders.push({ x: gx, z: gateZ, radius: 0.55, tag: 'guild-post' });
-    }
-    const bannerMat = new THREE.MeshLambertMaterial({ color: 0x2d6f8e, side: THREE.DoubleSide, emissive: 0x0f3344, emissiveIntensity: 0.35 });
-    const banner = shadowMesh(this.root, new THREE.PlaneGeometry(1.6, 0.85), bannerMat, gateX, 3.25, gateZ + 0.36);
-    banner.name = 'GuildGateBanner';
-    shadowMesh(this.root, new THREE.BoxGeometry(2.0, 0.12, 0.12), this.shared.barkDark, gateX, 3.72, gateZ + 0.34);
+    // Circular PavingStones070 cobblestone apron (radius 5.5).
+    const pavingMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: getPbrTexture('paving070Color', 3, 3) ?? undefined,
+      normalMap: getPbrTexture('paving070Normal', 3, 3) ?? undefined,
+      roughnessMap: getPbrTexture('paving070Rough', 3, 3) ?? undefined,
+      roughness: 0.88,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    });
+    const apron = new THREE.Mesh(new THREE.CircleGeometry(radius, 48), pavingMat);
+    apron.name = 'GuildCourtyardApron';
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(x, 0.064, z);
+    apron.receiveShadow = true;
+    this.root.add(apron);
+    const apronTrim = new THREE.Mesh(
+      new THREE.RingGeometry(radius - 0.18, radius, 48),
+      gameMaterial(0x8e98a6, { roughness: 0.86, ...GROUND_OVERLAY_OFFSET }),
+    );
+    apronTrim.name = 'GuildCourtyardTrim';
+    apronTrim.rotation.x = -Math.PI / 2;
+    apronTrim.position.set(x, 0.067, z);
+    apronTrim.receiveShadow = true;
+    this.root.add(apronTrim);
 
-    // Swinging gate doors (kept out of the static merge so they can open).
-    const woodMat = gameMaterial(0x73512f, { roughness: 0.88 });
-    const ironMat = gameMaterial(0x4b5964, { roughness: 0.42, metalness: 0.55 });
-    const goldMat = gameMaterial(0xf2c65c, { roughness: 0.4, metalness: 0.5, emissive: 0x8a5c12, emissiveIntensity: 0.35 });
-    for (const side of [-1, 1]) {
-      const pivot = new THREE.Group();
-      pivot.name = side === -1 ? 'GuildGateLeft' : 'GuildGateRight';
-      pivot.position.set(gateX + side * 1.46, 0, gateZ);
-      this.root.add(pivot);
-      const inner = -side;
-      for (const px of [0.12, 0.52, 0.92, 1.3]) {
-        shadowMesh(pivot, new THREE.BoxGeometry(0.11, 1.9, 0.09), woodMat, inner * px, 1.12, 0);
+    // Short feathered dirt footpath south from the courtyard edge to the nearest road.
+    const start = { x, z: z + radius - 0.3 };
+    let end = { x, z: z + radius + 6.5 };
+    let bestRoad = Infinity;
+    for (const road of ROADS) {
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const ax = road.points[i][0];
+        const az = road.points[i][1];
+        const bx = road.points[i + 1][0];
+        const bz = road.points[i + 1][1];
+        const vx = bx - ax;
+        const vz = bz - az;
+        const lenSq = vx * vx + vz * vz || 1;
+        let t = ((start.x - ax) * vx + (start.z - az) * vz) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+        const px = ax + vx * t;
+        const pz = az + vz * t;
+        const d = Math.hypot(px - start.x, pz - start.z);
+        if (d < bestRoad && d < 40) {
+          bestRoad = d;
+          end = { x: px, z: pz };
+        }
       }
-      for (const py of [0.4, 1.15, 1.86]) {
-        shadowMesh(pivot, new THREE.BoxGeometry(1.42, 0.13, 0.13), woodMat, inner * 0.71, py, 0);
-      }
-      for (const py of [0.62, 1.62]) {
-        shadowMesh(pivot, new THREE.BoxGeometry(1.36, 0.08, 0.15), ironMat, inner * 0.71, py, 0);
-      }
-      const gem = shadowMesh(pivot, new THREE.OctahedronGeometry(0.13, 0), goldMat, inner * 1.24, 1.15, 0.08);
-      gem.scale.z = 0.5;
-      if (side === -1) this.guildGateLeft = pivot;
-      else this.guildGateRight = pivot;
     }
-    this.guildGateCollider = { x: gateX, z: gateZ, radius: 1.5, tag: 'guild-gate', disabled: false };
-    this.colliders.push(this.guildGateCollider);
-    // Hint sign just outside the gate.
-    shadowMesh(this.root, new THREE.CylinderGeometry(0.06, 0.08, 1.6, 5), this.shared.logMat, gateX - 2.9, 0.8, gateZ + 1.1);
-    const sign = shadowMesh(this.root, new THREE.BoxGeometry(1.2, 0.62, 0.08), this.shared.plankMats[0], gateX - 2.9, 1.55, gateZ + 1.1);
-    sign.rotation.y = 0.2;
+    {
+      const dx = end.x - start.x;
+      const dz = end.z - start.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len;
+      const uz = dz / len;
+      const nx = -uz;
+      const nz = ux;
+      const offsets = [-1.55, -1.05, -0.55, 0.55, 1.05, 1.55];
+      const cols: Array<[number, number, number]> = [
+        [0.37, 0.48, 0.28],
+        [0.62, 0.55, 0.38],
+        [0.80, 0.70, 0.48],
+        [0.80, 0.70, 0.48],
+        [0.62, 0.55, 0.38],
+        [0.37, 0.48, 0.28],
+      ];
+      const segs = 10;
+      const pos: number[] = [];
+      const col: number[] = [];
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const cx = start.x + dx * t;
+        const cz = start.z + dz * t;
+        for (let c = 0; c < offsets.length; c++) {
+          const off = offsets[c];
+          pos.push(cx + nx * off, 0.032, cz + nz * off);
+          col.push(cols[c][0], cols[c][1], cols[c][2]);
+        }
+      }
+      const idx: number[] = [];
+      const stride = offsets.length;
+      for (let s = 0; s < segs; s++) {
+        for (let c = 0; c < stride - 1; c++) {
+          const a = s * stride + c;
+          const b = a + 1;
+          const d = a + stride;
+          const e = d + 1;
+          idx.push(a, d, b, b, d, e);
+        }
+      }
+      const pathGeo = new THREE.BufferGeometry();
+      pathGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      pathGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      pathGeo.setIndex(idx);
+      pathGeo.computeVertexNormals();
+      const pathMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.96,
+        metalness: 0.01,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
+      });
+      const pathMesh = new THREE.Mesh(pathGeo, pathMat);
+      pathMesh.name = 'GuildCourtyardFootpath';
+      pathMesh.receiveShadow = true;
+      this.root.add(pathMesh);
+    }
+
+    // North edge: stone Guild Archway with purple banner, flanked by two iron-bracket braziers.
+    const archZ = z - 4.65;
+    const purpleMat = gameMaterial(0x7a3fa8, { roughness: 0.8 });
+    for (const side of [-1, 1]) {
+      const px = x + side * 1.6;
+      shadowMesh(this.root, new THREE.BoxGeometry(0.82, 0.55, 0.82), stone[1], px, 0.275, archZ);
+      shadowMesh(this.root, new THREE.BoxGeometry(0.6, 2.85, 0.6), stone[0], px, 1.75, archZ);
+      shadowMesh(this.root, new THREE.BoxGeometry(0.84, 0.26, 0.84), stone[2], px, 3.25, archZ);
+      shadowMesh(this.root, new THREE.OctahedronGeometry(0.16, 0), goldMat, px, 2.35, archZ + 0.36);
+      this.colliders.push({ x: px, z: archZ, radius: 0.48, tag: 'guild-arch-post' });
+    }
+    shadowMesh(this.root, new THREE.BoxGeometry(4.1, 0.55, 0.72), stone[0], x, 3.55, archZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(4.5, 0.22, 0.86), stone[2], x, 3.92, archZ);
+    const banner = shadowMesh(this.root, new THREE.BoxGeometry(1.9, 0.82, 0.08), purpleMat, x, 2.68, archZ + 0.44);
+    banner.name = 'GuildBanner';
+    shadowMesh(this.root, new THREE.BoxGeometry(2.04, 0.09, 0.11), goldMat, x, 3.1, archZ + 0.46);
+    shadowMesh(this.root, new THREE.BoxGeometry(2.04, 0.09, 0.11), goldMat, x, 2.26, archZ + 0.46);
+
+    // Two warm iron-bracket braziers flanking the archway.
+    const flameCore = gameMaterial(0xffdd8a, { emissive: 0xffb43a, emissiveIntensity: 2.2, roughness: 0.4 });
+    const flameEdge = gameMaterial(0xff7a24, { emissive: 0xff4a12, emissiveIntensity: 1.8, roughness: 0.5 });
+    for (const side of [-1, 1] as const) {
+      const bx = x + side * 2.62;
+      const bz = archZ + 0.28;
+      shadowMesh(this.root, new THREE.CylinderGeometry(0.26, 0.36, 0.18, 8), ironMat, bx, 0.09, bz);
+      shadowMesh(this.root, new THREE.CylinderGeometry(0.07, 0.1, 1.35, 6), ironMat, bx, 0.86, bz);
+      shadowMesh(this.root, new THREE.BoxGeometry(0.42, 0.1, 0.1), ironMat, bx - side * 0.18, 1.22, bz);
+      shadowMesh(this.root, new THREE.CylinderGeometry(0.4, 0.24, 0.3, 8), ironMat, bx, 1.55, bz);
+      const flame = shadowMesh(this.root, new THREE.ConeGeometry(0.26, 0.82, 5), flameEdge, bx, 2.08, bz);
+      shadowMesh(this.root, new THREE.ConeGeometry(0.14, 0.5, 5), flameCore, bx, 1.98, bz);
+      this.flames.push({ mesh: flame, baseY: 2.08, phase: side * 1.3 });
+      this.colliders.push({ x: bx, z: bz, radius: 0.45, tag: 'guild-brazier' });
+    }
+
+    // West edge: wooden Guild Contract / Notice Board.
+    const boardX = x - 4.55;
+    const boardZ = z + 0.15;
+    const timber = gameMaterial(0x6b4a2f, { roughness: 0.92 });
+    const timberDark = gameMaterial(0x3f2a1c, { roughness: 0.95 });
+    for (const oz of [-0.72, 0.72]) {
+      shadowMesh(this.root, new THREE.BoxGeometry(0.16, 2.25, 0.16), timberDark, boardX, 1.12, boardZ + oz);
+    }
+    shadowMesh(this.root, new THREE.BoxGeometry(0.14, 1.02, 1.72), timber, boardX, 1.5, boardZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(0.84, 0.1, 1.95), timberDark, boardX, 2.25, boardZ);
+    for (let i = 0; i < 3; i++) {
+      shadowMesh(this.root, new THREE.BoxGeometry(0.04, 0.26, 0.34), gameMaterial(0xe8dcc0, { roughness: 0.9 }), boardX + 0.09, 1.55, boardZ - 0.52 + i * 0.52);
+    }
+    this.colliders.push({ x: boardX, z: boardZ, radius: 0.62, tag: 'guild-notice-board' });
+
+    // East edge: tidy weapon rack and supply crate.
+    const rackX = x + 4.5;
+    const rackZ = z - 0.35;
+    shadowMesh(this.root, new THREE.BoxGeometry(1.25, 0.14, 0.38), timberDark, rackX, 0.62, rackZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(1.25, 0.14, 0.38), timberDark, rackX, 1.42, rackZ);
+    for (const oz of [-0.56, 0.56]) {
+      shadowMesh(this.root, new THREE.BoxGeometry(0.16, 1.7, 0.16), timber, rackX, 0.85, rackZ + oz);
+    }
+    const steel = gameMaterial(0x94a3b8, { roughness: 0.28, metalness: 0.75 });
+    for (let i = 0; i < 3; i++) {
+      const oz = -0.34 + i * 0.34;
+      shadowMesh(this.root, new THREE.BoxGeometry(0.07, 1.18, 0.11), steel, rackX + 0.04, 1.38, rackZ + oz);
+      shadowMesh(this.root, new THREE.BoxGeometry(0.24, 0.08, 0.14), timberDark, rackX + 0.04, 0.76, rackZ + oz);
+    }
+    this.colliders.push({ x: rackX, z: rackZ, radius: 0.62, tag: 'guild-weapon-rack' });
+    const crateX = x + 4.15;
+    const crateZ = z + 1.0;
+    shadowMesh(this.root, new THREE.BoxGeometry(0.78, 0.72, 0.78), gameMaterial(0x8a6a44, { roughness: 0.9 }), crateX, 0.36, crateZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(0.84, 0.11, 0.84), timberDark, crateX, 0.68, crateZ);
+    shadowMesh(this.root, new THREE.BoxGeometry(0.84, 0.11, 0.84), timberDark, crateX, 0.08, crateZ);
+    this.colliders.push({ x: crateX, z: crateZ, radius: 0.5, tag: 'guild-supply-crate' });
+  }
+
+  /** Sunvale Homestead & Wool Farm: barn, windmill, wheat field, spinning wheel and sheep pasture. */
+  private buildSunvaleHomestead(): void {
+    buildSunvaleFarmWorld(this.root, this.colliders, this.gltfDynamicRoots);
+    const rotor = sunvaleSpinningWheelRotor();
+    if (rotor) this.gltfDynamicRoots.push(rotor);
   }
 
   private buildShortcutGate(): void {
@@ -2047,6 +3961,11 @@ export class World {
     return this.guildGateOpen;
   }
 
+  /** Opens/closes Tiled-painted guild gate tiles (Woodcutting or Mining Lv 15+). */
+  setTiledGatesOpen(open: boolean): void {
+    applyTiledGatesOpen(open);
+  }
+
   setShortcutGateOpen(open: boolean): void {
     if (this.shortcutGateOpen === open) return;
     this.shortcutGateOpen = open;
@@ -2059,41 +3978,79 @@ export class World {
     return this.shortcutGateOpen;
   }
 
-  private buildDwarfHall(x: number, z: number, rotation: number): void { buildDwarfHall.call(this as unknown as WorldBuilderThis, x, z, rotation); }
-
-  private buildDwarfStore(x: number, z: number, rotation: number): void { buildDwarfStore.call(this as unknown as WorldBuilderThis, x, z, rotation); }
-
   private buildTreehouse(x: number, z: number, radius: number, rotation: number): void { buildTreehouse.call(this as unknown as WorldBuilderThis, x, z, radius, rotation); }
 
   private buildFactionStationProp(station: (typeof STATIONS)[number]): void {
-    if (station.id === 'campfire_dwarf' || station.id === 'campfire_ranger') {
+    if (station.id === 'campfire_dwarf' || station.id === 'campfire_ranger' || station.id === 'campfire_waystation') {
       this.buildFactionCampfire(station.x, station.z);
       return;
     }
-    if (station.id === 'dwarf_anvil') {
+    if (station.id === 'dwarf_anvil' || station.id === 'waystation_anvil') {
       this.buildAnvilProp(station);
       return;
     }
-    if (station.id === 'bank_dwarf') {
-      this.buildBankChestProp(station);
+    if (station.id === 'trailhead_hearth') {
+      buildHearthProp.call(this as unknown as WorldBuilderThis, station);
+      return;
+    }
+    if (station.id === 'trailhead_bank') {
+      buildRangerBankBooth.call(this as unknown as WorldBuilderThis, station.x, station.z, 'trailhead_bank');
+      return;
+    }
+    if (station.id === 'garrick' || station.id === 'roland' || station.id === 'maren' || station.id === 'thrain' || station.id === 'archivist' || station.id === 'farmer_barnaby' || station.id === 'bank_dwarf' || station.id === 'dwarf_provisioner' || station.id === 'trailhead_keeper' || station.id === 'waystation_smith' || station.id === 'astral_lyra' || station.id === 'fisherman_pike' || station.id === 'prospector_durnik') {
+      this.buildNamedNpcProp(station.id);
       return;
     }
     const group = new THREE.Group();
     group.position.set(station.x, 0, station.z);
     group.name = `FactionStation-${station.id}`;
     this.root.add(group);
-    if (station.id === 'smelter') {
-      // Advanced Smeltery: squat stone furnace with a tall glowing chimney.
-      shadowMesh(group, new THREE.BoxGeometry(2.4, 1.4, 2.0), this.shared.stoneMats[0], 0, 0.7, 0);
-      shadowMesh(group, new THREE.BoxGeometry(2.0, 1.4, 1.7), this.shared.stoneMats[1], 0, 1.9, 0);
-      shadowMesh(group, new THREE.CylinderGeometry(0.66, 0.9, 2.7, 7), this.shared.stoneMats[2], 0, 3.7, -0.25);
-      shadowMesh(group, new THREE.CylinderGeometry(0.86, 0.72, 0.4, 7), this.shared.stoneMats[1], 0, 5.05, -0.25);
-      shadowMesh(group, new THREE.BoxGeometry(1.05, 0.72, 0.14), this.shared.glowOrange, 0, 1.0, 1.0);
-      shadowMesh(group, new THREE.BoxGeometry(1.4, 0.2, 0.5), this.shared.glowWarm, 0, 0.72, 1.1);
-      shadowMesh(group, new THREE.OctahedronGeometry(0.2, 0), this.shared.glowOrange, 0, 5.32, -0.25).scale.set(1, 1.5, 1);
-      for (const [cx, cz] of [[1.5, 0.7], [1.82, 0.2], [1.4, 0.1]] as const) shadowMesh(group, new THREE.DodecahedronGeometry(0.3, 0), gameMaterial(0x2b2626, { roughness: 1 }), cx, 0.22, cz);
-      const anvil = shadowMesh(group, new THREE.BoxGeometry(0.9, 0.28, 0.45), this.shared.stoneMats[2], -1.55, 0.72, 0.65);
-      anvil.rotation.y = 0.4;
+    if (station.id === 'rift_gate') {
+      // Quarter-turn the portal so its archway faces South toward the main road.
+      group.rotation.y = Math.PI / 2;
+      this.buildRiftGateProp(group);
+      return;
+    }
+    if (station.id === 'trial_obelisk') {
+      this.buildTrialObeliskProp(group);
+      return;
+    }
+    if (station.id === 'smelter' || station.id === 'waystation_furnace') {
+      // Large stone Smelting Furnace & Chimney: dual arched mouths, glowing coal lips
+      // and a tall capped flue, built flush against the Forge Hall north wall.
+      const darkStone = gameMaterial(0x2a2523, { roughness: 0.98 });
+      shadowMesh(group, new THREE.BoxGeometry(3.3, 0.26, 2.05), this.shared.stoneMats[1], 0, 0.13, 0);
+      shadowMesh(group, new THREE.BoxGeometry(3.1, 1.55, 1.72), this.shared.stoneMats[0], 0, 1.05, 0);
+      shadowMesh(group, new THREE.BoxGeometry(3.2, 0.18, 1.82), this.shared.stoneMats[2], 0, 1.84, 0);
+      shadowMesh(group, new THREE.BoxGeometry(2.55, 1.22, 1.46), this.shared.stoneMats[1], 0, 2.42, -0.06);
+      shadowMesh(group, new THREE.BoxGeometry(2.7, 0.18, 1.6), this.shared.stoneMats[2], 0, 3.05, -0.06);
+      for (const side of [-1, 1]) {
+        shadowMesh(group, new THREE.BoxGeometry(0.5, 1.85, 0.82), this.shared.stoneMats[2], side * 1.62, 1.02, 0.08);
+        shadowMesh(group, new THREE.BoxGeometry(1.04, 1.06, 0.16), darkStone, side * 0.7, 1.04, 0.87);
+        shadowMesh(group, new THREE.BoxGeometry(0.78, 0.78, 0.12), this.shared.glowOrange, side * 0.7, 0.98, 0.96);
+        shadowMesh(group, new THREE.BoxGeometry(0.54, 0.52, 0.08), this.shared.glowWarm, side * 0.7, 0.92, 1.02);
+        shadowMesh(group, new THREE.BoxGeometry(1.12, 0.2, 0.28), this.shared.stoneMats[2], side * 0.7, 1.62, 0.9);
+        shadowMesh(group, new THREE.BoxGeometry(0.88, 0.14, 0.3), this.shared.glowOrange, side * 0.7, 0.55, 1.02);
+        for (let i = 0; i < 3; i++) {
+          shadowMesh(group, new THREE.DodecahedronGeometry(0.09 + i * 0.015, 0), i % 2 === 0 ? this.shared.glowOrange : this.shared.glowWarm, side * (0.42 + i * 0.27), 0.63, 1.12);
+        }
+      }
+      shadowMesh(group, new THREE.BoxGeometry(0.3, 1.25, 0.3), this.shared.stoneMats[2], 0, 1.08, 0.9);
+      // Central hood and tall stone chimney.
+      shadowMesh(group, new THREE.BoxGeometry(1.55, 1.1, 1.35), this.shared.stoneMats[0], 0, 3.2, -0.28);
+      shadowMesh(group, new THREE.CylinderGeometry(0.66, 0.88, 2.6, 8), this.shared.stoneMats[2], 0, 4.55, -0.3);
+      shadowMesh(group, new THREE.CylinderGeometry(0.88, 0.72, 0.42, 8), this.shared.stoneMats[1], 0, 6.02, -0.3);
+      shadowMesh(group, new THREE.CylinderGeometry(0.55, 0.55, 0.12, 8), darkStone, 0, 6.25, -0.3);
+      shadowMesh(group, new THREE.OctahedronGeometry(0.2, 0), this.shared.glowOrange, 0, 6.38, -0.3).scale.set(1, 1.5, 1);
+      // Burning-log fire in both furnace mouths (charred logs + #ea580c coal bed).
+      for (const side of [-1, 1] as const) {
+        const mouthFire = new THREE.Group();
+        mouthFire.position.set(side * 0.7, 0.45, 0.94);
+        mouthFire.scale.setScalar(0.56);
+        group.add(mouthFire);
+        addHearthFire(this as unknown as WorldBuilderThis, mouthFire, 1.1 + side * 0.37);
+      }
+      addSparkSource(this as unknown as WorldBuilderThis, station.x, 1.3, station.z + 1.15, 14, 0.3, 2.0, 0.75, 2.2);
     } else if (station.id === 'quartermaster') {
       // Quartermaster stall with a dwarf smith and a shield rack.
       shadowMesh(group, new THREE.BoxGeometry(2.1, 0.85, 0.7), this.shared.plankMats[0], 0, 0.44, 0.9);
@@ -2107,16 +4064,20 @@ export class World {
         sh.rotation.z = side * 0.15;
         shadowMesh(group, new THREE.OctahedronGeometry(0.13, 0), this.shared.glowWarm, side * 1.55, 1.4, 0.28).scale.set(0.8, 1.1, 0.4);
       }
-      // Dwarf quartermaster: short, broad and bearded.
-      shadowMesh(group, new THREE.CylinderGeometry(0.3, 0.36, 0.75, 6), gameMaterial(0x6b3c2c, { roughness: 0.9 }), 0, 1.28, 0.4);
-      shadowMesh(group, new THREE.BoxGeometry(0.62, 0.58, 0.44), gameMaterial(0x7a4a2e, { roughness: 0.88 }), 0, 0.62, 0.4);
-      shadowMesh(group, new THREE.IcosahedronGeometry(0.29, 1), gameMaterial(0xd9a47e, { roughness: 0.86 }), 0, 1.86, 0.42);
-      const helmet = shadowMesh(group, new THREE.SphereGeometry(0.32, 7, 4, 0, TAU, 0, Math.PI / 2), gameMaterial(0x7c8792, { roughness: 0.5, metalness: 0.45 }), 0, 2.0, 0.4);
-      helmet.scale.set(1.0, 0.78, 1.0);
-      const beard = shadowMesh(group, new THREE.ConeGeometry(0.24, 0.6, 5), gameMaterial(0xc99a58, { roughness: 0.95 }), 0, 1.48, 0.62);
-      beard.rotation.x = 0.1;
-      for (const side of [-1, 1]) shadowMesh(group, new THREE.BoxGeometry(0.26, 0.44, 0.28), gameMaterial(0x5b3a2a, { roughness: 0.9 }), side * 0.2, 0.22, 0.4);
-    } else if (station.id === 'fletching') {
+      // Real rigged KayKit dwarf forge vendor (no primitive box-man).
+      {
+        const qm = new THREE.Group();
+        qm.position.set(0, 0, 0.4);
+        group.add(qm);
+        const qmFallback = addNamedNpcFallbackFigure(qm, 'quartermaster', 0, 0);
+        attachNamedNpcGltf.call(this as unknown as WorldBuilderThis, qm, 'quartermaster', 0, 0, qmFallback);
+      }
+    } else if (station.id === 'fletching' || station.id === 'trailhead_fletching') {
+      if (station.id === 'trailhead_fletching') {
+        // Clean stone footing under the outdoor Fletching & Repair Workbench.
+        shadowMesh(group, new THREE.BoxGeometry(2.6, 0.09, 1.75), this.shared.stoneMats[1], 0, 0.045, 0);
+        shadowMesh(group, new THREE.BoxGeometry(2.3, 0.05, 0.1), this.shared.stoneMats[2], 0, 0.1, 0.82);
+      }
       // Fletching bench with a bow vice, log pile and shavings.
       shadowMesh(group, new THREE.BoxGeometry(1.9, 0.14, 0.85), this.shared.plankMats[0], 0, 0.92, 0);
       for (const side of [-1, 1]) shadowMesh(group, new THREE.BoxGeometry(0.18, 0.88, 0.74), this.shared.plankMats[1], side * 0.74, 0.44, 0);
@@ -2134,20 +4095,25 @@ export class World {
       const signPost = shadowMesh(group, new THREE.CylinderGeometry(0.075, 0.09, 2.4, 5), this.shared.logMat, -1.25, 1.2, -0.45);
       signPost.rotation.y = 0.4;
       shadowMesh(group, new THREE.BoxGeometry(0.9, 0.62, 0.08), this.shared.plankMats[1], -1.25, 2.1, -0.45).rotation.y = 0.4;
+      if (station.id === 'trailhead_fletching') {
+        // Repair tools: whetstone, hand hammer, leather roll and spare bowstrings.
+        shadowMesh(group, new THREE.BoxGeometry(0.42, 0.12, 0.26), this.shared.stoneMats[2], 0.48, 1.05, 0.14);
+        const repairHammer = new THREE.Group();
+        repairHammer.position.set(-0.48, 0.99, 0.2);
+        repairHammer.rotation.set(0.1, 0.5, Math.PI / 2);
+        group.add(repairHammer);
+        shadowMesh(repairHammer, new THREE.CylinderGeometry(0.03, 0.035, 0.58, 5), this.shared.logMat, 0, 0, 0);
+        shadowMesh(repairHammer, new THREE.BoxGeometry(0.22, 0.12, 0.13), gameMaterial(0x7c8792, { roughness: 0.45, metalness: 0.55 }), 0, 0.33, 0);
+        shadowMesh(group, new THREE.CylinderGeometry(0.11, 0.11, 0.62, 8), gameMaterial(0x6b4426, { roughness: 0.9 }), 0.15, 1.06, -0.2).rotation.z = Math.PI / 2;
+        for (let i = 0; i < 3; i++) {
+          shadowMesh(group, new THREE.TorusGeometry(0.13, 0.025, 4, 10), gameMaterial(0xd9c9a0, { roughness: 0.9 }), -0.7, 1.04, -0.18 + i * 0.05).rotation.x = Math.PI / 2;
+        }
+      }
     } else if (station.id === 'slayer') {
-      // Hooded Slayer Master beside a small contract board.
-      shadowMesh(group, new THREE.CylinderGeometry(0.3, 0.46, 1.35, 6), gameMaterial(0x2e4a3a, { roughness: 0.92 }), 0, 0.76, 0);
-      shadowMesh(group, new THREE.CylinderGeometry(0.25, 0.32, 0.56, 6), gameMaterial(0x3a5d49, { roughness: 0.9 }), 0, 1.55, 0);
-      shadowMesh(group, new THREE.IcosahedronGeometry(0.25, 1), gameMaterial(0xd7a47a, { roughness: 0.88 }), 0, 2.02, 0.05);
-      const hood = shadowMesh(group, new THREE.ConeGeometry(0.4, 0.6, 6, 1, true), gameMaterial(0x243a2e, { roughness: 0.95, side: THREE.DoubleSide }), 0, 2.28, -0.02);
-      hood.rotation.y = 0.5;
-      for (const side of [-1, 1]) shadowMesh(group, new THREE.BoxGeometry(0.2, 0.5, 0.24), gameMaterial(0x24332a, { roughness: 0.9 }), side * 0.39, 1.55, 0.08).rotation.z = side * 0.2;
-      const cape = shadowMesh(group, new THREE.ConeGeometry(0.52, 1.45, 6, 1, true), gameMaterial(0x1d3026, { roughness: 0.96, side: THREE.DoubleSide }), 0, 1.0, -0.22);
-      cape.rotation.x = -0.1;
-      const bow = shadowMesh(group, new THREE.TorusGeometry(0.36, 0.03, 4, 10, Math.PI), this.shared.plankMats[0], 0.18, 1.7, -0.42);
-      bow.rotation.z = Math.PI / 2;
-      bow.scale.y = 1.35;
-      // Contract board.
+      // Vespera: real KayKit Ranger rig in crimson/charcoal slayer gear with dual blades,
+      // beside her contract board. The procedural figure stays as the fallback.
+      const fallback = addNamedNpcFallbackFigure(group, 'slayer');
+      attachNamedNpcGltf.call(this as unknown as WorldBuilderThis, group, 'slayer', 0, 0, fallback);
       shadowMesh(group, new THREE.CylinderGeometry(0.075, 0.09, 2.1, 5), this.shared.logMat, 1.25, 1.05, 0.15);
       const board = shadowMesh(group, new THREE.BoxGeometry(1.0, 1.25, 0.1), this.shared.plankMats[1], 1.25, 1.95, 0.25);
       board.rotation.y = -0.25;
@@ -2159,31 +4125,61 @@ export class World {
     }
   }
 
+  /** Gravel pull-off, hitching post and outpost dressing beside the northern road. */
+  private buildOutpostRoadsideProps(): void {
+    const { x: gx, z: gz } = WAYSTATION_PULLOFF_POS;
+    const gravel = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 30),
+      gameMaterial(0x716b5f, { roughness: 0.98 }),
+    );
+    gravel.name = 'WaystationGravelPullOff';
+    gravel.rotation.x = -Math.PI / 2;
+    gravel.rotation.z = 0.37;
+    gravel.position.set(gx, APRON_Y + 0.004, gz);
+    gravel.scale.set(3.0, 4.5, 1);
+    gravel.receiveShadow = true;
+    this.root.add(gravel);
+    // Handful of flat stone and pebble dressing so the gravel reads as a worn pull-off.
+    for (let i = 0; i < 20; i++) {
+      const a = i * 2.399 + 0.4;
+      const rr = 0.35 + ((i * 37) % 10) / 10 * 3.0;
+      const px = gx + Math.cos(a) * rr * 0.55 + Math.sin(a) * rr * 0.28;
+      const pz = gz + Math.sin(a) * rr * 0.85 + Math.cos(a) * rr * 0.2;
+      const pebble = shadowMesh(this.root, new THREE.DodecahedronGeometry(0.11 + (i % 3) * 0.035, 0), this.shared.stoneMats[i % 3], px, APRON_Y + 0.07, pz);
+      pebble.scale.y = 0.38;
+      pebble.rotation.y = i * 0.7;
+    }
+    const hitch = new THREE.Group();
+    hitch.name = 'WaystationHitchingPost';
+    hitch.position.set(WAYSTATION_HITCH_POS.x, 0, WAYSTATION_HITCH_POS.z);
+    hitch.rotation.y = 0.35;
+    this.root.add(hitch);
+    const wood = this.shared.logMat;
+    const woodDark = this.shared.plankMats[1];
+    const iron = gameMaterial(0x4b555e, { roughness: 0.42, metalness: 0.62 });
+    for (const side of [-1, 1]) {
+      shadowMesh(hitch, new THREE.CylinderGeometry(0.13, 0.16, 1.55, 6), woodDark, side * 1.15, 0.72, 0);
+      shadowMesh(hitch, new THREE.CylinderGeometry(0.19, 0.22, 0.12, 6), this.shared.stoneMats[2], side * 1.15, 0.06, 0);
+      const ring = shadowMesh(hitch, new THREE.TorusGeometry(0.16, 0.035, 5, 10), iron, side * 0.82, 1.02, 0.06);
+      ring.rotation.y = Math.PI / 2;
+      this.colliders.push({ x: WAYSTATION_HITCH_POS.x + side * 1.15 * Math.cos(0.35), z: WAYSTATION_HITCH_POS.z - side * 1.15 * Math.sin(0.35), radius: 0.34, tag: 'outpost-hitch' });
+    }
+    shadowMesh(hitch, new THREE.BoxGeometry(2.75, 0.17, 0.17), wood, 0, 1.34, 0);
+    shadowMesh(hitch, new THREE.BoxGeometry(2.45, 0.09, 0.09), woodDark, 0, 0.92, 0.02);
+    const rope = shadowMesh(hitch, new THREE.CylinderGeometry(0.035, 0.035, 1.6, 5), gameMaterial(0xc2a36b, { roughness: 0.95 }), 0, 1.01, 0.12);
+    rope.rotation.z = Math.PI / 2;
+    const trough = shadowMesh(hitch, new THREE.BoxGeometry(1.15, 0.42, 0.55), woodDark, 0, 0.25, -0.52);
+    trough.rotation.y = 0.08;
+    shadowMesh(hitch, new THREE.BoxGeometry(0.95, 0.06, 0.38), gameMaterial(0x4d7f8a, { roughness: 0.3, metalness: 0.1 }), 0, 0.47, -0.52).rotation.y = 0.08;
+  }
+
   private buildFactionCampfire(x: number, z: number): void {
-    const group = new THREE.Group();
-    group.position.set(x, 0, z);
-    group.name = 'FactionCampfire';
-    this.root.add(group);
-    const stoneGeo = new THREE.DodecahedronGeometry(0.24, 0);
-    const stoneMats = [this.shared.rockMats[0], this.shared.rockMats[1], this.shared.rockMats[2]];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * TAU + 0.2;
-      const stone = shadowMesh(group, stoneGeo, stoneMats[i % 3], Math.cos(a) * 0.94, 0.14, Math.sin(a) * 0.94);
-      stone.scale.set(1.0 + (i % 3) * 0.1, 0.78 + (i % 2) * 0.12, 1.08);
-      stone.rotation.set(0.2 * i, a * 1.3, 0.1 * i);
-    }
-    const ash = new THREE.Mesh(new THREE.CircleGeometry(0.78, 12), new THREE.MeshLambertMaterial({ color: 0x2c2725 }));
-    ash.rotation.x = -Math.PI / 2;
-    ash.position.y = 0.06;
-    group.add(ash);
-    shadowMesh(group, new THREE.CircleGeometry(0.56, 10), gameMaterial(0xff7d2e, { emissive: 0xff4b12, emissiveIntensity: 0.85, roughness: 0.9 }), 0, 0.075, 0).rotation.x = -Math.PI / 2;
-    const logGeo = new THREE.CylinderGeometry(0.095, 0.12, 1.05, 6);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + 0.35;
-      const log = shadowMesh(group, logGeo, i % 2 === 0 ? this.shared.logMat : gameMaterial(0x392a23, { roughness: 1 }), Math.cos(a) * 0.23, 0.39, Math.sin(a) * 0.23);
-      log.rotation.z = 0.55;
-      log.rotation.y = a + 0.4;
-    }
+    // Shared lit animated Campfire Prefab: ember bed, crossed logs with heat
+    // cracks, five organic flame wisps, smoke, sparks and a flickering light.
+    buildCampfirePrefab(this as unknown as WorldBuilderThis, x, z, {
+      name: 'FactionCampfire',
+      seed: Math.abs(x * 0.31 + z * 0.17 + 2.1),
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -2191,6 +4187,223 @@ export class World {
   // ---------------------------------------------------------------------------
 
   private makeWildernessBannerTexture(): THREE.CanvasTexture { return makeWildernessBannerTexture.call(this as unknown as WorldBuilderThis); }
+
+  /** Removes any Tiled map edits (wall ruins, obelisk, loot chest, stray path tiles)
+   *  that still sit inside the Dragon's Caldera portal clearing. */
+  private clearCalderaPortalTiledEdits(): void {
+    const { x, z, clearRadius } = CALDERA_CLEARING;
+    const radius = clearRadius + 0.6;
+    const editGroup = this.root.getObjectByName('TiledEdits');
+    if (editGroup) {
+      const matrix = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      for (const child of editGroup.children) {
+        if (!(child instanceof THREE.InstancedMesh)) continue;
+        if (!/(dungeon_wall|trial_obelisk|chest_loot|dirt_road|stone_path|ruin)/.test(child.name)) continue;
+        let removed = 0;
+        for (let i = 0; i < child.count; i++) {
+          child.getMatrixAt(i, matrix);
+          pos.setFromMatrixPosition(matrix);
+          if (Math.hypot(pos.x - x, pos.z - z) <= radius) {
+            matrix.makeScale(0, 0, 0);
+            child.setMatrixAt(i, matrix);
+            removed += 1;
+          }
+        }
+        if (removed > 0) child.instanceMatrix.needsUpdate = true;
+      }
+    }
+    for (let i = this.colliders.length - 1; i >= 0; i -= 1) {
+      const collider = this.colliders[i];
+      if (!collider.tag.startsWith('tiled-')) continue;
+      if (Math.hypot(collider.x - x, collider.z - z) <= radius) this.colliders.splice(i, 1);
+    }
+    if (this.tiledChests?.length) {
+      const kept = this.tiledChests.filter((chest) => chest.opened || Math.hypot(chest.x - x, chest.z - z) > radius);
+      this.tiledChests.splice(0, this.tiledChests.length, ...kept);
+    }
+    if (this.tiledInteractables?.length) {
+      const kept = this.tiledInteractables.filter((entry) => Math.hypot(entry.x - x, entry.z - z) > radius);
+      this.tiledInteractables.splice(0, this.tiledInteractables.length, ...kept);
+    }
+  }
+
+  /**
+   * Clean volcanic sanctuary clearing around the Dragon's Caldera surface portal:
+   * dark circular stone platform connected to the approach path, sunk volcanic
+   * crags framing the back rim >= 7 units behind the arch, and twin fire braziers.
+   */
+  private buildCalderaClearing(): void {
+    const { x, z, platformRadius, y, clearRadius } = CALDERA_CLEARING;
+    const overlay = { ...GROUND_OVERLAY_OFFSET };
+    // Paved PavingStones070 stone courtyard floor instead of bare grass.
+    const basalt = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: getPbrTexture('paving070Color', 3, 3) ?? undefined,
+      normalMap: getPbrTexture('paving070Normal', 3, 3) ?? undefined,
+      roughnessMap: getPbrTexture('paving070Rough', 3, 3) ?? undefined,
+      roughness: 0.9,
+      metalness: 0.02,
+      ...overlay,
+    });
+    const basaltRim = gameMaterial(0x64748b, { roughness: 0.9, ...overlay });
+
+    const platform = new THREE.Mesh(new THREE.CircleGeometry(platformRadius, 40), basalt);
+    platform.name = 'CalderaPortalPlatform';
+    platform.rotation.x = -Math.PI / 2;
+    platform.position.set(x, y, z);
+    platform.receiveShadow = true;
+    platform.castShadow = false;
+    this.root.add(platform);
+
+    const rim = new THREE.Mesh(new THREE.RingGeometry(platformRadius - 0.55, platformRadius, 40), basaltRim);
+    rim.name = 'CalderaPortalPlatformRim';
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set(x, y + 0.002, z);
+    rim.receiveShadow = true;
+    rim.castShadow = false;
+    this.root.add(rim);
+
+    // Dark stone approach strip from the platform edge toward the summit trail
+    // (south-east of the portal toward the Scorched Summit clearing).
+    const dirX = 5 / Math.hypot(5, 8);
+    const dirZ = 8 / Math.hypot(5, 8);
+    const halfW = 2.1;
+    const perpX = -dirZ;
+    const perpZ = dirX;
+    const t0 = 0;
+    const t1 = 13.0;
+    const corners: Array<[number, number]> = [
+      [x + dirX * t0 + perpX * halfW, z + dirZ * t0 + perpZ * halfW],
+      [x + dirX * t0 - perpX * halfW, z + dirZ * t0 - perpZ * halfW],
+      [x + dirX * t1 - perpX * halfW, z + dirZ * t1 - perpZ * halfW],
+      [x + dirX * t1 + perpX * halfW, z + dirZ * t1 + perpZ * halfW],
+    ];
+    const pathGeo = new THREE.BufferGeometry();
+    const pathPositions = new Float32Array([
+      corners[0][0], 0.045, corners[0][1],
+      corners[1][0], 0.045, corners[1][1],
+      corners[2][0], 0.045, corners[2][1],
+      corners[0][0], 0.045, corners[0][1],
+      corners[2][0], 0.045, corners[2][1],
+      corners[3][0], 0.045, corners[3][1],
+    ]);
+    pathGeo.setAttribute('position', new THREE.BufferAttribute(pathPositions, 3));
+    pathGeo.computeVertexNormals();
+    const approach = new THREE.Mesh(pathGeo, gameMaterial(0x3c3331, { roughness: 0.96, ...overlay }));
+    approach.name = 'CalderaApproachPath';
+    approach.receiveShadow = true;
+    approach.castShadow = false;
+    this.root.add(approach);
+
+    // Weathered U-shaped shrine walls: stacked brick lightened with #94a3b8.
+    const shrineWall = applyPbrToMaterial(gameMaterial(0x94a3b8, { roughness: 0.9 }), {
+      color: 'stackedBrick',
+      tint: 0x94a3b8,
+      repeatX: 2,
+      repeatY: 1,
+    });
+    const wallH = 2.5;
+    const wallT = 0.72;
+    const placeShrineWall = (w: number, d: number, wx: number, wz: number, rotY: number, tag: string): void => {
+      const geo = new THREE.BoxGeometry(w, wallH, d);
+      const mesh = new THREE.Mesh(geo, shrineWall);
+      mesh.position.set(wx, wallH / 2, wz);
+      mesh.rotation.y = rotY;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.name = 'CalderaShrineWall';
+      this.root.add(mesh);
+      this.colliders.push({ x: wx, z: wz, radius: Math.max(w, d) * 0.42, tag });
+    };
+    const backX = x - dirX * 4.25;
+    const backZ = z - dirZ * 4.25;
+    placeShrineWall(5.4, wallT, backX, backZ, Math.atan2(-perpZ, perpX), 'caldera-shrine-wall');
+    const sideRot = Math.atan2(-dirZ, dirX);
+    for (const side of [-1, 1] as const) {
+      const sx = backX + dirX * 1.55 + perpX * side * 2.35;
+      const sz = backZ + dirZ * 1.55 + perpZ * side * 2.35;
+      placeShrineWall(3.1, wallT, sx, sz, sideRot, 'caldera-shrine-wall');
+    }
+
+    // Ornate Dragon-Crest Treasure Chest along the back corner inside the shrine.
+    {
+      const cx = backX + dirX * 1.15 + perpX * 1.25;
+      const cz = backZ + dirZ * 1.15 + perpZ * 1.25;
+      const chest = new THREE.Group();
+      chest.name = 'CalderaDragonCrestChest';
+      chest.position.set(cx, 0, cz);
+      chest.rotation.y = Math.atan2(dirX, dirZ);
+      this.root.add(chest);
+      const wood = gameMaterial(0x5b3a22, { roughness: 0.82 });
+      const gold = gameMaterial(0xe7bf55, { roughness: 0.32, metalness: 0.78, emissive: 0x6e4a10, emissiveIntensity: 0.25 });
+      const crest = gameMaterial(0x8b5cf6, { roughness: 0.35, metalness: 0.5, emissive: 0x5b21b6, emissiveIntensity: 0.45 });
+      shadowMesh(chest, new THREE.BoxGeometry(1.02, 0.58, 0.66), wood, 0, 0.29, 0);
+      shadowMesh(chest, new THREE.BoxGeometry(1.04, 0.16, 0.68), wood, 0, 0.66, -0.03).rotation.x = -0.12;
+      for (const ox of [-0.38, 0.38]) shadowMesh(chest, new THREE.BoxGeometry(0.11, 0.68, 0.7), gold, ox, 0.36, 0);
+      shadowMesh(chest, new THREE.BoxGeometry(1.06, 0.1, 0.7), gold, 0, 0.56, 0);
+      shadowMesh(chest, new THREE.BoxGeometry(1.08, 0.08, 0.72), gold, 0, 0.06, 0);
+      // Dragon-crest emblem on the lid front.
+      const emblem = shadowMesh(chest, new THREE.OctahedronGeometry(0.17, 0), crest, 0, 0.68, 0.32);
+      emblem.scale.set(1.2, 0.8, 0.35);
+      shadowMesh(chest, new THREE.BoxGeometry(0.14, 0.14, 0.06), gold, 0, 0.42, 0.35);
+      this.colliders.push({ x: cx, z: cz, radius: 0.6, tag: 'caldera-chest' });
+    }
+
+    // Sunk volcanic crags framing the BACK rim (>= 7 units behind the portal).
+    const cragMats = [
+      gameMaterial(0x78828f, { roughness: 0.88, metalness: 0.05 }),
+      gameMaterial(0x64748b, { roughness: 0.88, metalness: 0.05 }),
+      gameMaterial(0x6f7b88, { roughness: 0.88, metalness: 0.05 }),
+    ];
+    const backAngle = Math.atan2(-dirZ, -dirX);
+    const cragOffsets: Array<[number, number, number]> = [
+      [-0.95, 8.0, 1.0], [-0.5, 7.6, 1.25], [0, 9.0, 1.6], [0.5, 7.7, 1.3], [0.95, 8.2, 1.05],
+    ];
+    cragOffsets.forEach(([angleOffset, radius, size], i) => {
+      const a = backAngle + angleOffset;
+      const cx = x + Math.cos(a) * radius;
+      const cz = z + Math.sin(a) * radius;
+      if (Math.hypot(cx - x, cz - z) < clearRadius) return;
+      const heightScale = 0.85 + (i % 3) * 0.22;
+      const crag = shadowMesh(
+        this.root,
+        new THREE.DodecahedronGeometry(1, 0),
+        cragMats[i % cragMats.length],
+        cx,
+        heightScale * 0.94 - 0.25,
+        cz,
+      );
+      crag.scale.set(size * 1.35, heightScale, size * 1.15);
+      crag.rotation.set((i - 2) * 0.06, i * 1.2 + 0.4, (i % 2 === 0 ? 1 : -1) * 0.08);
+      crag.name = 'CalderaCrag';
+      this.colliders.push({ x: cx, z: cz, radius: Math.max(size * 1.35, size * 1.15) * 0.85, tag: 'caldera-crag' });
+    });
+
+    // Twin fire braziers flanking the portal archway.
+    const stoneMat = this.shared.stoneMats[1];
+    const ironMat = gameMaterial(0x334155, { roughness: 0.4, metalness: 0.7 });
+    const flameCore = gameMaterial(0xffdd8a, { emissive: 0xffb43a, emissiveIntensity: 2.2, roughness: 0.4 });
+    const flameEdge = gameMaterial(0xff7a24, { emissive: 0xff4a12, emissiveIntensity: 1.8, roughness: 0.5 });
+    for (const side of [-1, 1] as const) {
+      const bx = x + side * 3.35;
+      const bz = z + 1.7;
+      const group = new THREE.Group();
+      group.name = 'CalderaBrazier';
+      group.position.set(bx, 0, bz);
+      this.root.add(group);
+      shadowMesh(group, new THREE.CylinderGeometry(0.46, 0.58, 0.28, 8), stoneMat, 0, 0.14, 0);
+      shadowMesh(group, new THREE.CylinderGeometry(0.17, 0.24, 1.15, 6), stoneMat, 0, 0.83, 0);
+      const bowl = shadowMesh(group, new THREE.CylinderGeometry(0.5, 0.28, 0.34, 8), ironMat, 0, 1.5, 0);
+      bowl.userData.keepDetail = true;
+      const flame = shadowMesh(group, new THREE.ConeGeometry(0.3, 0.95, 5), flameEdge, 0, 2.1, 0);
+      flame.userData.keepDetail = true;
+      const core = shadowMesh(group, new THREE.ConeGeometry(0.16, 0.6, 5), flameCore, 0, 1.98, 0);
+      core.userData.keepDetail = true;
+      this.flames.push({ mesh: flame, baseY: 2.1, phase: side * 1.7 + 0.4 });
+      this.colliders.push({ x: bx, z: bz, radius: 0.55, tag: 'caldera-brazier' });
+    }
+  }
 
   private buildWildernessBorder(): void { buildWildernessBorder.call(this as unknown as WorldBuilderThis); }
 
@@ -2236,56 +4449,25 @@ export class World {
       cap.scale.y = 0.7;
     }
 
-    // Ironridge Quarry: rock spires and a broken ore cart.
-    const quarry = zoneOf('quarry');
-    const spireSpots = [
-      [quarry.x - 32, quarry.z - 12], [quarry.x + 24, quarry.z - 18], [quarry.x - 22, quarry.z + 26],
-      [quarry.x + 18, quarry.z - 24],
-    ] as const;
-    for (const [sx, sz] of spireSpots) {
-      const group = new THREE.Group();
-      group.position.set(sx, 0, sz);
-      this.root.add(group);
-      const h = 3.2 + rng() * 2.2;
-      const lower = shadowMesh(group, new THREE.CylinderGeometry(1.1, 1.7, h * 0.62, 6), this.shared.rockMats[rng() < 0.5 ? 0 : 2], 0, h * 0.31, 0);
-      lower.rotation.y = rng() * 1.4;
-      const upper = shadowMesh(group, new THREE.DodecahedronGeometry(1.15, 0), this.shared.rockMats[1], 0.18, h * 0.78, 0.1);
-      upper.scale.set(0.9, 1.35, 0.9);
-      upper.rotation.set(rng(), rng() * 2, rng() * 0.4);
-      const tip = shadowMesh(group, new THREE.ConeGeometry(0.55, 1.5, 5), this.shared.rockMats[0], 0.1, h * 1.0 + 0.5, 0);
-      tip.rotation.z = (rng() - 0.5) * 0.4;
-      const vein = shadowMesh(group, new THREE.OctahedronGeometry(0.24, 0), this.shared.crystalMats.iron, 0.46, h * 0.66, 0.5);
-      vein.scale.set(0.7, 1.5, 0.6);
-      this.colliders.push({ x: sx, z: sz, radius: 1.5, tag: 'quarry-spire' });
-    }
-    // Abandoned mine cart near the quarry road.
-    {
-      const cart = new THREE.Group();
-      cart.position.set(quarry.x - 10, 0, quarry.z + 12);
-      cart.rotation.y = 0.6;
-      this.root.add(cart);
-      shadowMesh(cart, new THREE.BoxGeometry(1.35, 0.75, 0.95), this.shared.plankMats[1], 0, 0.72, 0);
-      shadowMesh(cart, new THREE.BoxGeometry(1.2, 0.2, 0.8), this.shared.stoneMats[1], 0, 0.4, 0);
-      for (const sx of [-0.46, 0.46]) {
-        for (const sz of [-0.32, 0.32]) {
-          const wheel = shadowMesh(cart, new THREE.CylinderGeometry(0.26, 0.26, 0.12, 8), gameMaterial(0x3a3d40, { roughness: 0.6, metalness: 0.5 }), sx, 0.26, sz);
-          wheel.rotation.z = Math.PI / 2;
-        }
-      }
-      for (const [ox, oy, oz, s] of [[-0.2, 1.15, 0.1, 0.25], [0.2, 1.12, -0.12, 0.22], [0.05, 1.18, 0.2, 0.18]] as const) {
-        shadowMesh(cart, new THREE.DodecahedronGeometry(s, 0), this.shared.crystalMats.iron, ox, oy, oz);
-      }
-    }
+    // Ironridge Quarry: stray grey wedge pillars and the broken roadside ore cart are removed.
 
     // Goblin Outpost: palisade, tents, banners, totem and skull spikes.
+    // Every stake/banner/totem stays at least 4.5 units from the river so the
+    // palisade never cuts across the blue water channel.
     const outpost = zoneOf('outpost');
+    const CAMP_WATER_CLEAR = 4.5;
     const palisadeAngles: Array<[number, number]> = [[-3.05, -1.55], [2.85, 3.12]];
     for (const [start, end] of palisadeAngles) {
       const steps = Math.ceil((end - start) / 0.105);
+      let prevPost: { x: number; z: number } | null = null;
       for (let i = 0; i <= steps; i++) {
         const a = start + ((end - start) * i) / steps;
-        const px = outpost.x + Math.cos(a) * 26.5;
-        const pz = outpost.z + Math.sin(a) * 26.5;
+        const px = outpost.x + Math.cos(a) * 20.5;
+        const pz = outpost.z + Math.sin(a) * 20.5;
+        if (distanceToWater(px, pz) < CAMP_WATER_CLEAR) {
+          prevPost = null;
+          continue;
+        }
         const postH = 2.5 + ((i % 3) - 1) * 0.22;
         const post = shadowMesh(this.root, new THREE.CylinderGeometry(0.19, 0.24, postH, 6), i % 2 === 0 ? this.shared.logMat : this.shared.barkDark, px, postH / 2, pz);
         post.rotation.y = i;
@@ -2294,35 +4476,33 @@ export class World {
         if (i % 6 === 2) {
           const rope = shadowMesh(this.root, new THREE.TorusGeometry(0.24, 0.045, 4, 7), gameMaterial(0x8a6a46, { roughness: 0.96 }), px, 1.65, pz);
           rope.rotation.x = Math.PI / 2;
-          if (i > 0) {
-            const pa = start + ((end - start) * (i - 1)) / steps;
-            const ax = outpost.x + Math.cos(pa) * 26.5;
-            const az = outpost.z + Math.sin(pa) * 26.5;
-            this.colliders.push({ x: ax, z: az, x2: px, z2: pz, radius: 0.28, tag: 'palisade' });
+          if (prevPost) {
+            this.colliders.push({ x: prevPost.x, z: prevPost.z, x2: px, z2: pz, radius: 0.28, tag: 'palisade' });
           }
         }
-      }
-      if (steps > 0) {
-        const pa = start + ((end - start) * Math.max(0, steps - 1)) / steps;
-        const lastX = outpost.x + Math.cos(end) * 26.5;
-        const lastZ = outpost.z + Math.sin(end) * 26.5;
-        const prevX = outpost.x + Math.cos(pa) * 26.5;
-        const prevZ = outpost.z + Math.sin(pa) * 26.5;
-        this.colliders.push({ x: prevX, z: prevZ, x2: lastX, z2: lastZ, radius: 0.28, tag: 'palisade' });
+        prevPost = { x: px, z: pz };
       }
     }
-    this.buildTentProp(outpost.x - 20, outpost.z + 12, 0.92);
-    this.buildTentProp(outpost.x + 19, outpost.z + 10, -0.9);
-    this.colliders.push({ x: outpost.x - 20, z: outpost.z + 12, radius: 2.1, tag: 'outpost-tent' });
-    this.colliders.push({ x: outpost.x + 19, z: outpost.z + 10, radius: 2.1, tag: 'outpost-tent' });
-    this.buildBannerProp(outpost.x - 14, outpost.z + 6, -1, 0.4);
-    this.buildBannerProp(outpost.x + 13, outpost.z + 5, 1, 2.2);
-    this.colliders.push({ x: outpost.x - 14, z: outpost.z + 6, radius: 0.4, tag: 'outpost-banner' });
-    this.colliders.push({ x: outpost.x + 13, z: outpost.z + 5, radius: 0.4, tag: 'outpost-banner' });
-    this.buildTotemProp(outpost.x, outpost.z - 22);
-    this.colliders.push({ x: outpost.x, z: outpost.z - 22, radius: 0.65, tag: 'outpost-totem' });
-    for (const [sx, sz, h] of [[outpost.x - 10, outpost.z - 20, 2.1], [outpost.x + 10, outpost.z - 21, 2.0], [outpost.x + 20, outpost.z - 4, 2.2], [outpost.x - 21, outpost.z - 2, 1.9]] as const) {
-      this.buildSkullSpikeProp(sx, sz, h);
+    // Global road + water guard: every camp prop stays at least 5.5 units from dirt roads
+    // and at least 4.5 units from river/lake water.
+    const tentA = this.roadSafePoint(outpost.x + 10, outpost.z - 12, 6.0, CAMP_WATER_CLEAR);
+    const tentB = this.roadSafePoint(outpost.x + 6, outpost.z + 13, 6.0, CAMP_WATER_CLEAR);
+    this.buildTentProp(tentA.x, tentA.z, 0.92);
+    this.buildTentProp(tentB.x, tentB.z, -0.9);
+    this.colliders.push({ x: tentA.x, z: tentA.z, radius: 2.1, tag: 'outpost-tent' });
+    this.colliders.push({ x: tentB.x, z: tentB.z, radius: 2.1, tag: 'outpost-tent' });
+    const bannerA = this.roadSafePoint(outpost.x - 14, outpost.z + 4, 5.5, CAMP_WATER_CLEAR);
+    const bannerB = this.roadSafePoint(outpost.x + 2, outpost.z - 16, 5.5, CAMP_WATER_CLEAR);
+    this.buildBannerProp(bannerA.x, bannerA.z, -1, 0.4);
+    this.buildBannerProp(bannerB.x, bannerB.z, 1, 2.2);
+    this.colliders.push({ x: bannerA.x, z: bannerA.z, radius: 0.4, tag: 'outpost-banner' });
+    this.colliders.push({ x: bannerB.x, z: bannerB.z, radius: 0.4, tag: 'outpost-banner' });
+    const totem = this.roadSafePoint(outpost.x - 4, outpost.z - 15, 5.5, CAMP_WATER_CLEAR);
+    this.buildTotemProp(totem.x, totem.z);
+    this.colliders.push({ x: totem.x, z: totem.z, radius: 0.65, tag: 'outpost-totem' });
+    for (const [sx, sz, h] of [[outpost.x - 15, outpost.z - 4, 2.1], [outpost.x - 6, outpost.z - 14, 2.0], [outpost.x + 4, outpost.z + 12, 2.2], [outpost.x - 16, outpost.z + 8, 1.9]] as const) {
+      const spike = this.roadSafePoint(sx, sz, 5.5, CAMP_WATER_CLEAR);
+      this.buildSkullSpikeProp(spike.x, spike.z, h);
     }
 
     // Murkwater Fen: dark pools, lily pads and reeds.
@@ -2384,9 +4564,13 @@ export class World {
         const a = (i / 7) * TAU + rng() * 0.4;
         const rx = pool.x + Math.cos(a) * pool.r;
         const rz = pool.z + Math.sin(a) * pool.r;
-        const rim = shadowMesh(this.root, new THREE.DodecahedronGeometry(0.3 + rng() * 0.2, 0), this.shared.rockMats[1], rx, 0.14, rz);
+        const rimR = 0.3 + rng() * 0.2;
+        const rim = shadowMesh(this.root, ensureRockBoxUV(new THREE.DodecahedronGeometry(rimR, 0)), this.shared.rockMats[1], rx, 0.14, rz);
         rim.scale.set(1.2, 0.55, 1.0);
         rim.rotation.y = rng() * TAU;
+        if (rimR * 2 * 1.2 > 0.45) {
+          this.colliders.push({ x: rx, z: rz, radius: rimR * 1.2 * 0.85, tag: 'scatter-rock' });
+        }
       }
       for (let i = 0; i < 4; i++) {
         const a = rng() * TAU;
@@ -2450,7 +4634,7 @@ export class World {
         rim.rotation.y = rng() * TAU;
       }
     }
-    const obsidianSpots = [[summit.x - 29, summit.z + 2], [summit.x + 28, summit.z - 2], [summit.x - 8, summit.z + 26]] as const;
+    const obsidianSpots = [[summit.x - 24, summit.z + 2], [summit.x + 20, summit.z - 8], [summit.x - 6, summit.z + 18]] as const;
     for (const [sx, sz] of obsidianSpots) {
       const group = new THREE.Group();
       group.position.set(sx, 0, sz);
@@ -2470,9 +4654,233 @@ export class World {
       const sx = summit.x + Math.cos(a) * r;
       const sz = summit.z + Math.sin(a) * r;
       if (this.distanceToAnyRoad(sx, sz) < 5) continue;
+      if (Math.hypot(sx - CALDERA_CLEARING.x, sz - CALDERA_CLEARING.z) <= CALDERA_CLEARING.clearRadius) continue;
       const ember = shadowMesh(this.root, new THREE.DodecahedronGeometry(0.2 + rng() * 0.18, 0), i % 2 === 0 ? lavaMat : this.shared.glowOrange, sx, 0.12, sz);
       ember.scale.y = 0.55;
       ember.rotation.y = rng() * TAU;
+    }
+  }
+
+  /** Lightweight animated ambient props: waterwheel, fish, critters, birds, steam, rune rings. */
+  private buildAmbientLife(): void {
+    const root = new THREE.Group();
+    root.name = 'AmbientLife';
+    this.root.add(root);
+    this.ambientLifeRoot = root;
+    const wood = gameMaterial(0x8b5a2b, { roughness: 0.88 });
+    const darkWood = gameMaterial(0x6b4223, { roughness: 0.92 });
+    // --- Rotating wooden waterwheel on the Emberwood east river bank beside the Blacksmith.
+    {
+      const wheelGroup = new THREE.Group();
+      wheelGroup.name = 'EmberwoodWaterwheel';
+      wheelGroup.position.set(46.6, 0, 29.0);
+      wheelGroup.rotation.y = Math.PI / 2;
+      root.add(wheelGroup);
+      for (const side of [-1, 1]) {
+        shadowMesh(wheelGroup, new THREE.BoxGeometry(0.18, 3.0, 0.18), darkWood, side * 0.86, 1.45, -1.25).rotation.x = 0.32;
+        shadowMesh(wheelGroup, new THREE.BoxGeometry(0.18, 3.0, 0.18), darkWood, side * 0.86, 1.45, 1.25).rotation.x = -0.32;
+      }
+      shadowMesh(wheelGroup, new THREE.BoxGeometry(2.1, 0.16, 0.16), darkWood, 0, 2.85, 0);
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 1.25, 0);
+      pivot.name = 'WaterwheelPivot';
+      wheelGroup.add(pivot);
+      this.waterwheelPivot = pivot;
+      const rimMat = wood;
+      for (const x of [-0.34, 0.34]) {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.085, 5, 20), rimMat);
+        rim.position.x = x;
+        rim.castShadow = true;
+        pivot.add(rim);
+      }
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3.0, 0.09), wood);
+        spoke.rotation.x = a;
+        pivot.add(spoke);
+        const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.34, 0.1), darkWood);
+        paddle.position.set(0, Math.sin(a) * 1.55, Math.cos(a) * 1.55);
+        paddle.rotation.x = a;
+        paddle.castShadow = true;
+        pivot.add(paddle);
+      }
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.3, 7), darkWood);
+      axle.rotation.z = Math.PI / 2;
+      pivot.add(axle);
+    }
+    // --- Leaping silver fish + expanding white splash ripples at every fishing spot.
+    const silver = new THREE.MeshStandardMaterial({ color: 0xd8e4ec, metalness: 0.65, roughness: 0.24 });
+    for (let i = 0; i < FISHING_SPOTS.length; i++) {
+      const spot = FISHING_SPOTS[i];
+      const fish = new THREE.Group();
+      fish.name = `LeapingFish-${spot.id}`;
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 5), silver);
+      body.scale.set(1.75, 0.62, 0.5);
+      fish.add(body);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.2, 5), silver);
+      tail.position.x = -0.32;
+      tail.rotation.z = -Math.PI / 2;
+      fish.add(tail);
+      fish.visible = false;
+      root.add(fish);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.38, 14), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(spot.x, 0.08, spot.z);
+      ring.renderOrder = 2;
+      root.add(ring);
+      const a = spot.facing ?? 0;
+      this.ambientFish.push({ fish, ring, ringMat, x: spot.x, z: spot.z, dx: Math.sin(a), dz: Math.cos(a), phase: i * 1.37 });
+    }
+    // --- Blue dragonflies above riverbank reeds.
+    const dragonBlue = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.4, roughness: 0.4 });
+    const wingMat = new THREE.MeshBasicMaterial({ color: 0xd9f4ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const dragonSpots: Array<[number, number]> = [[47, 8], [51, 29], [47, 49], [37, 71], [-49, 12], [-48, 38], [-43, 59], [-66, 101]];
+    for (let i = 0; i < dragonSpots.length; i++) {
+      const [dx, dz] = dragonSpots[i];
+      const fly = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.028, 0.34, 5), dragonBlue);
+      body.rotation.z = Math.PI / 2;
+      fly.add(body);
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.09), wingMat);
+        wing.position.set(0.02, 0.04, side * 0.13);
+        wing.rotation.x = side * 0.25;
+        fly.add(wing);
+      }
+      root.add(fly);
+      this.ambientFlyers.push({ node: fly, kind: 'dragonfly', cx: dx, cz: dz, y: 0.85 + (i % 3) * 0.16, radius: 1.5 + (i % 2) * 0.7, speed: 1.5 + (i % 3) * 0.3, phase: i * 1.9 });
+    }
+    // --- Golden-white meadow butterflies over Sunvale crops and wildflowers.
+    const goldMat = new THREE.MeshBasicMaterial({ color: 0xffd75e, side: THREE.DoubleSide, toneMapped: false });
+    const creamMat = new THREE.MeshBasicMaterial({ color: 0xfff6d8, side: THREE.DoubleSide, toneMapped: false });
+    for (let i = 0; i < 12; i++) {
+      const fly = new THREE.Group();
+      const mat = i % 2 === 0 ? goldMat : creamMat;
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.12), mat);
+        wing.position.z = side * 0.075;
+        wing.rotation.x = side * 0.55;
+        fly.add(wing);
+      }
+      root.add(fly);
+      const bx = SUNVALE.x - 22 + (i * 5.3) % 44;
+      const bz = SUNVALE.z - 22 + (i * 7.1) % 36;
+      this.ambientFlyers.push({ node: fly, kind: 'butterfly', cx: bx, cz: bz, y: 0.95 + (i % 3) * 0.28, radius: 1.0 + (i % 3) * 0.45, speed: 0.8 + (i % 3) * 0.22, phase: i * 1.3 });
+    }
+    // --- 3-4 high-circling birds gliding slowly overhead.
+    const birdMat = new THREE.MeshBasicMaterial({ color: 0x2b3440, side: THREE.DoubleSide });
+    for (let i = 0; i < 4; i++) {
+      const bird = new THREE.Group();
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.34), birdMat);
+        wing.position.x = side * 0.62;
+        wing.rotation.z = side * 0.22;
+        bird.add(wing);
+      }
+      root.add(bird);
+      this.ambientFlyers.push({ node: bird, kind: 'bird', cx: i < 2 ? 0 : 55, cz: i < 2 ? 45 : 120, y: 24 + i * 2.5, radius: 15 + i * 4.5, speed: 0.11 + i * 0.025, phase: i * 1.7 });
+    }
+    // --- Hearth cauldron steam and bubbles at Village Tavern and Forest Wayfarer Inn.
+    const steamSpots: Array<[number, number]> = [[-16, 58], [-63, 40]];
+    const steamMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false });
+    const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false });
+    for (let s = 0; s < steamSpots.length; s++) {
+      const [sx, sz] = steamSpots[s];
+      for (let i = 0; i < 7; i++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 5), steamMat);
+        puff.name = 'HearthSteam';
+        root.add(puff);
+        this.ambientSteamPuffs.push({ node: puff, x: sx + ((i % 3) - 1) * 0.18, y: 2.05, z: sz + ((i * 7) % 3 - 1) * 0.16, phase: i / 7, rise: 2.4, bubble: false });
+      }
+      for (let i = 0; i < 3; i++) {
+        const bub = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 5), bubbleMat);
+        bub.name = 'HearthBubble';
+        root.add(bub);
+        this.ambientSteamPuffs.push({ node: bub, x: sx + (i - 1) * 0.22, y: 1.72, z: sz + 0.12, phase: i * 0.33, rise: 0.5, bubble: true });
+      }
+    }
+    // --- Counter-rotating rune rings + rising arcane motes at shrine / obelisk / rift sites.
+    const runeSpecs = [
+      { x: STATION_BY_ID.get('trial_obelisk')?.x ?? 0, z: STATION_BY_ID.get('trial_obelisk')?.z ?? 0, color: 0x67e8f9 },
+      { x: STATION_BY_ID.get('altar')?.x ?? 0, z: STATION_BY_ID.get('altar')?.z ?? 0, color: 0xc084fc },
+    ];
+    for (const spec of runeSpecs) {
+      const base = new THREE.Group();
+      base.position.set(spec.x, 1.25, spec.z);
+      base.name = 'ShrineRuneRings';
+      root.add(base);
+      for (let r = 0; r < 2; r++) {
+        const ring = new THREE.Group();
+        const mat = new THREE.MeshBasicMaterial({ color: spec.color, transparent: true, opacity: 0.55, toneMapped: false, depthWrite: false });
+        const torus = new THREE.Mesh(new THREE.TorusGeometry(1.25 + r * 0.42, 0.035, 5, 22), mat);
+        torus.rotation.x = Math.PI / 2;
+        ring.add(torus);
+        for (let m = 0; m < 5; m++) {
+          const a = (m / 5) * Math.PI * 2;
+          const mote = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), mat);
+          mote.position.set(Math.cos(a) * (1.25 + r * 0.42), 0.15 + r * 0.28, Math.sin(a) * (1.25 + r * 0.42));
+          ring.add(mote);
+        }
+        base.add(ring);
+        this.ambientRuneRings.push({ node: ring, speed: r === 0 ? 0.55 : -0.38 });
+      }
+    }
+  }
+
+  private updateAmbientLife(time: number, dt: number): void {
+    const root = this.ambientLifeRoot;
+    if (!root) return;
+    const hidden = Boolean(this.activeDungeonId || this.activeRobot);
+    root.visible = !hidden;
+    if (hidden) return;
+    if (this.waterwheelPivot) this.waterwheelPivot.rotation.z -= dt * 0.9;
+    for (const f of this.ambientFish) {
+      const period = 4.2;
+      const cycle = ((time + f.phase) % period + period) % period;
+      const t = cycle / period;
+      const leap = t < 0.28 ? Math.sin((t / 0.28) * Math.PI) : 0;
+      f.fish.visible = leap > 0.01;
+      if (f.fish.visible) {
+        f.fish.position.set(f.x + f.dx * (t / 0.28) * 2.4, 0.1 + leap * 1.15, f.z + f.dz * (t / 0.28) * 2.4);
+        f.fish.rotation.y = Math.atan2(f.dx, f.dz) - Math.PI / 2;
+        f.fish.rotation.z = Math.cos((t / 0.28) * Math.PI) * 0.55;
+      }
+      const ringLife = t < 0.65 ? 1 - t / 0.65 : 0;
+      f.ring.visible = ringLife > 0.01;
+      if (f.ring.visible) {
+        const sc = 0.45 + t * 4.2;
+        f.ring.scale.setScalar(sc);
+        f.ringMat.opacity = ringLife * 0.7;
+      }
+    }
+    for (const fly of this.ambientFlyers) {
+      if (fly.kind === 'bird') {
+        const a = time * fly.speed + fly.phase;
+        fly.node.position.set(fly.cx + Math.cos(a) * fly.radius, fly.y + Math.sin(time * 0.5 + fly.phase) * 0.8, fly.cz + Math.sin(a) * fly.radius);
+        fly.node.rotation.y = -a;
+      } else {
+        const a = time * fly.speed + fly.phase;
+        const rx = fly.radius;
+        const rz = fly.radius * 0.7;
+        fly.node.position.set(
+          fly.cx + Math.cos(a) * rx + Math.sin(a * 2.3) * 0.35,
+          fly.y + Math.sin(time * 2.4 + fly.phase) * (fly.kind === 'dragonfly' ? 0.14 : 0.22),
+          fly.cz + Math.sin(a * 0.85) * rz,
+        );
+        fly.node.rotation.y = a * 1.3;
+      }
+    }
+    for (const ring of this.ambientRuneRings) ring.node.rotation.y = time * ring.speed;
+    for (const puff of this.ambientSteamPuffs) {
+      const t = ((time * (puff.bubble ? 0.55 : 0.36) + puff.phase) % 1 + 1) % 1;
+      puff.node.position.set(
+        puff.x + Math.sin(time * 1.2 + puff.phase * 9) * (puff.bubble ? 0.04 : 0.16 * t),
+        puff.y + t * puff.rise,
+        puff.z + Math.cos(time * 0.9 + puff.phase * 7) * (puff.bubble ? 0.04 : 0.12 * t),
+      );
+      const sc = puff.bubble ? 0.6 + t * 0.6 : 0.25 + Math.sin(Math.PI * t) * 1.0;
+      puff.node.scale.setScalar(sc);
     }
   }
 
@@ -2481,32 +4889,84 @@ export class World {
     group.position.set(x, 0, z);
     group.rotation.y = rotationToCentre;
     this.root.add(group);
-    const hide = gameMaterial(0x6f4d3d, { roughness: 0.97, side: THREE.DoubleSide });
-    const hideDark = gameMaterial(0x593c30, { roughness: 0.97, side: THREE.DoubleSide });
-    const trimMat = gameMaterial(0xb39564, { roughness: 0.9 });
-    const body = shadowMesh(group, new THREE.ConeGeometry(2.4, 4.0, 6, 1, true), hide, 0, 2.0, 0);
-    body.rotation.y = Math.PI / 6;
-    body.scale.set(1.08, 1, 1.0);
-    shadowMesh(group, new THREE.BoxGeometry(1.05, 0.8, 0.08), hideDark, -0.55, 1.0, -1.72).rotation.set(0.08, -0.42, 0.12);
-    shadowMesh(group, triangleGeometry([[-0.78, 0.03, 2.09], [0.78, 0.03, 2.09], [0, 2.35, 0.82]]), trimMat, 0, 0, 0.025);
-    shadowMesh(group, triangleGeometry([[-0.58, 0.04, 2.13], [0.58, 0.04, 2.13], [0, 2.05, 0.99]]), hideDark, 0, 0, 0.04);
-    const opening = new THREE.Mesh(
-      triangleGeometry([[-0.5, 0.05, 2.15], [0.5, 0.05, 2.15], [0, 1.88, 1.05]]),
-      new THREE.MeshLambertMaterial({ color: 0x1c1513, side: THREE.DoubleSide }),
-    );
-    opening.position.z = 0.05;
-    group.add(opening);
-    for (const side of [-1, 1] as const) {
-      const pole = shadowMesh(group, new THREE.CylinderGeometry(0.06, 0.075, 1.85, 5), this.shared.logMat, side * 0.22, 4.35, 0.04);
-      pole.rotation.z = side * 0.42;
-      pole.rotation.x = 0.06;
+    // Prefer the sculpted KayKit tent mesh, grounded flush at y = 0 and tinted
+    // warm buckskin tan so it matches the ranger camp palette.
+    const sculptedTent = addKaykitModelMesh(group, 'prop.kaykitTent', 2.75, 0, 0, 0, 0, 'KaykitRangerTent');
+    if (sculptedTent) {
+      const buckskin = new THREE.Color(0xa4784e);
+      sculptedTent.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (std && std.color) {
+            std.color.lerp(buckskin, 0.5);
+            std.needsUpdate = true;
+          }
+        }
+      });
+      return;
     }
-    const skull = shadowMesh(group, new THREE.IcosahedronGeometry(0.21, 1), gameMaterial(0xe2d4b8, { roughness: 0.8 }), 0.48, 4.95, 0.08);
+    const boneMat = gameMaterial(0xe2d4b8, { roughness: 0.8 });
+
+    const coneRadius = 2.4;
+    const coneHeight = 4.0;
+    const coneSlope = Math.atan2(coneRadius, coneHeight);
+    const coneSegments = 6;
+    // Hex cone with flat faces centred on +Z (front) and -Z (back); solving the
+    // circumradius from cos(30°) makes each face apothem exactly coneRadius.
+    // thetaStart = -30° places the UV seam on a vertex so the front doorway sits
+    // cleanly inside the first texture panel.
+    const circumRadius = coneRadius / Math.cos(Math.PI / coneSegments);
+    const surfaceZ = (y: number): number =>
+      coneRadius * (1 - Math.min(coneHeight, Math.max(0, y)) / coneHeight);
+
+    // Doorway, stitched seams and leather patches are painted straight onto the
+    // cone canvas texture so nothing floats off the tapering surface.
+    const hideTexture = makeTeepeeConeTexture();
+    const hideMat = gameMaterial(hideTexture ? 0xffffff : 0xa4784e, {
+      roughness: 0.97,
+      side: THREE.DoubleSide,
+      map: hideTexture ?? undefined,
+    });
+    const body = new THREE.Mesh(
+      new THREE.ConeGeometry(circumRadius, coneHeight, coneSegments, 1, true, -Math.PI / coneSegments),
+      hideMat,
+    );
+    body.name = 'RangerTeepeeBody';
+    body.userData.noStaticMerge = true;
+    body.position.set(0, coneHeight / 2, 0);
+    body.scale.set(1.08, 1, 1.0);
+    body.castShadow = false;
+    body.receiveShadow = false;
+    group.add(body);
+
+    // Shortened warm cedar-oak poles terminate cleanly inside the upper peak.
+    const poleMat = gameMaterial(0x8b5a2b, { roughness: 0.86 });
+    const poleCenterY = coneHeight - 0.62;
+    for (let i = 0; i < 3; i++) {
+      const azimuth = (i / 3) * Math.PI * 2 + 0.45;
+      const pole = shadowMesh(group, new THREE.CylinderGeometry(0.05, 0.065, 1.45, 5), poleMat, 0, poleCenterY, 0);
+      pole.rotation.x = Math.sin(azimuth) * 0.22;
+      pole.rotation.z = Math.cos(azimuth) * 0.22;
+    }
+
+    // Skull and charms sit on the front canvas face instead of floating free.
+    const skullY = 3.3;
+    const skull = shadowMesh(group, new THREE.IcosahedronGeometry(0.21, 1), boneMat, 0, skullY, surfaceZ(skullY) + 0.12);
     skull.scale.set(0.9, 1.05, 0.88);
     for (const side of [-1, 1] as const) {
-      const charm = shadowMesh(group, new THREE.CylinderGeometry(0.035, 0.02, 0.6, 5), gameMaterial(0xe2d4b8, { roughness: 0.8 }), side * 0.62, 1.6, 1.38);
-      charm.rotation.z = side * 0.18;
-      charm.rotation.x = 0.2;
+      const charmY = 1.65;
+      const charm = shadowMesh(
+        group,
+        new THREE.CylinderGeometry(0.035, 0.02, 0.6, 5),
+        boneMat,
+        side * 0.62,
+        charmY,
+        surfaceZ(charmY) + 0.04,
+      );
+      charm.rotation.x = -coneSlope;
+      charm.rotation.z = side * 0.12;
     }
   }
 
@@ -2582,194 +5042,369 @@ export class World {
       if (!(object instanceof THREE.Mesh)) return;
       const material = Array.isArray(object.material) ? object.material[0] : object.material;
       const color = (material as THREE.MeshLambertMaterial).color ?? new THREE.Color(1, 1, 1);
-      object.updateMatrix();
+      object.updateMatrixWorld(true);
       const source = object.geometry;
       const geometry = source.index ? source.toNonIndexed() : source.clone();
+      const keepsColor = Boolean(geometry.getAttribute('color'));
       for (const name of Object.keys(geometry.attributes)) {
-        if (name !== 'position' && name !== 'normal') geometry.deleteAttribute(name);
+        if (name !== 'position' && name !== 'normal' && !(keepsColor && name === 'color')) geometry.deleteAttribute(name);
       }
       if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
       geometry.applyMatrix4(object.matrixWorld);
-      const count = geometry.getAttribute('position').count;
-      const colors = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) {
-        colors[i * 3] = color.r;
-        colors[i * 3 + 1] = color.g;
-        colors[i * 3 + 2] = color.b;
+      if (!keepsColor) {
+        const count = geometry.getAttribute('position').count;
+        const colors = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          colors[i * 3] = color.r;
+          colors[i * 3 + 1] = color.g;
+          colors[i * 3 + 2] = color.b;
+        }
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       }
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geometries.push(geometry);
     });
     const merged = mergeGeometries(geometries, false);
     for (const geometry of geometries) geometry.dispose();
-    return merged ?? new THREE.BufferGeometry();
+    const result = merged ?? new THREE.BufferGeometry();
+    result.computeBoundingBox();
+    result.computeBoundingSphere();
+    return result;
+  }
+
+  /**
+   * Baked CC0 tree mesh (Quaternius) recoloured into the game's biome palette.
+   * Returns the gameplay anchor height, or null so the procedural tree is used.
+   */
+  private buildGltfTreeVisual(treeKind: TreeKind, visual: THREE.Group, variant = 0): number | null {
+    const shared = this.shared;
+    const specs: Record<TreeKind, { key: GltfKey; height: number; trunk: number; leaf: number }> = {
+      normal: { key: 'prop.kaykitTree', height: 5.05, trunk: 0x6b4423, leaf: 0x3d8c2e },
+      oak: { key: 'prop.kaykitTreeOak', height: 5.25, trunk: 0x6b4423, leaf: 0x3d8c2e },
+      birch: { key: 'prop.kaykitTreeBirch', height: 5.7, trunk: 0xd8d2c4, leaf: 0x62a83a },
+      pine: { key: 'prop.kaykitTreePine', height: 5.5, trunk: 0x6b4423, leaf: 0x2f7a24 },
+      willow: { key: 'prop.kaykitTreeWillow', height: 5.1, trunk: 0x6b4423, leaf: 0x55a630 },
+      yew: { key: 'prop.kaykitTreeBirch', height: 6.05, trunk: 0x6b4423, leaf: 0x2f7a24 },
+      magic: { key: 'prop.kaykitTreeMagic', height: 6.35, trunk: 0x6b4423, leaf: 0x7c3aed },
+    };
+    const spec = specs[treeKind];
+    if (!spec) return null;
+    // Triangle budget per kind: the CC0 trees have 350-2900 triangles each and
+    // hundreds are merged into the chunk meshes, so they are simplified to a
+    // stylised low-poly count that keeps phones at 60 FPS.
+    const budgets: Record<TreeKind, number> = { normal: 300, oak: 340, birch: 300, pine: 280, willow: 320, yew: 240, magic: 300 };
+    // Bright natural forest foliage per prototype; Magic trees stay vivid violet.
+    const leaf = new THREE.Color(spec.leaf);
+    const v = ((variant % 4) + 4) % 4;
+    const targets = treeKind === 'magic'
+      ? [0x7c3aed, 0x7c3aed, 0x7c3aed, 0x7c3aed]
+      : [0x3d8c2e, 0x2f7a24, 0x55a630, 0x3d8c2e];
+    if (treeKind === 'birch') leaf.setHex(0x76b943);
+    leaf.lerp(new THREE.Color(targets[v]), treeKind === 'magic' ? 0.85 : 0.55);
+    const parts = bakedTreeParts(spec.key, {
+      height: spec.height,
+      leafColor: leaf.getHex(),
+      maxTriangles: budgets[treeKind],
+    });
+    if (parts?.leaf) {
+      if (!loggedTreeGlbKeys.has(spec.key)) {
+        loggedTreeGlbKeys.add(spec.key);
+        console.info(`[Wayward Reach] KayKit Forest Nature tree loaded: ${GLTF_URLS[spec.key]}`);
+      }
+      this.pendingTreeParts = parts;
+      return spec.height;
+    }
+    const geometry = bakedPropGeometry(spec.key, {
+      height: spec.height,
+      trunkColor: spec.trunk,
+      leafColor: leaf.getHex(),
+      maxTriangles: budgets[treeKind],
+    });
+    if (!geometry) return null;
+    const mesh = new THREE.Mesh(geometry, this.gltfTreeMat);
+    mesh.name = `GltfTree-${treeKind}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    visual.add(mesh);
+    return spec.height;
   }
 
   private buildTreePrototype(treeKind: TreeKind, variant: number, visual: THREE.Group, depletedVisual: THREE.Group): number {
-    let anchorY = 5.05;
-    let extraTop: THREE.Object3D | null = null;
+    // Loaded KayKit Forest Nature GLTF trees only (Oak/Pine/Birch/Willow/Magic).
+    // No procedural sphere/box/cone tree generators remain.
+    this.pendingTreeParts = null;
+    const anchorY = this.buildGltfTreeVisual(treeKind, visual, variant) ?? 5.05;
 
-    if (treeKind === 'normal') {
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.16, 0.35, 1.85, 5), this.shared.trunkMat, 0, 0.92, 0);
-      trunk.rotation.y = variant * 0.4;
-      const c1 = shadowMesh(visual, new THREE.ConeGeometry(1.44, 1.9, 4), this.shared.pineMats[0], 0, 2.25, 0);
-      c1.rotation.y = variant * 0.33;
-      const c2 = shadowMesh(visual, new THREE.ConeGeometry(1.1, 1.62, 4), this.shared.pineMats[1], 0, 3.16, 0);
-      c2.rotation.y = variant * 0.5 + 0.3;
-      const c3 = shadowMesh(visual, new THREE.ConeGeometry(0.76, 1.42, 4), this.shared.pineMats[2], 0, 4.0, 0);
-      c3.rotation.y = variant * 0.2 + 0.6;
-      extraTop = c3;
-      anchorY = 5.05;
-    } else if (treeKind === 'oak') {
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.3, 0.48, 2.35, 5), this.shared.trunkMat, 0, 1.17, 0);
-      trunk.rotation.y = variant * 0.33;
-      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.28, 0), this.shared.oakMats[0], 0, 3.46, 0);
-      crownMain.scale.set(1.3, 1.06, 1.22);
-      crownMain.rotation.y = variant * 0.7;
-      const crownRight = shadowMesh(visual, new THREE.IcosahedronGeometry(0.98, 0), this.shared.oakMats[1], 1.0, 3.12, 0.26);
-      crownRight.scale.set(1.08, 0.95, 1.02);
-      crownRight.rotation.y = 0.6 + variant;
-      const crownLeft = shadowMesh(visual, new THREE.IcosahedronGeometry(0.94, 0), this.shared.oakMats[2], -0.98, 3.02, -0.24);
-      crownLeft.scale.set(1.05, 0.92, 1.0);
-      crownLeft.rotation.y = 1.4 + variant;
-      extraTop = crownMain;
-      anchorY = 5.25;
-    } else if (treeKind === 'willow') {
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.24, 0.4, 2.7, 5), gameMaterial(0x7a6950, { roughness: 0.96 }), 0, 1.35, 0);
-      trunk.rotation.y = variant * 0.3;
-      trunk.rotation.z = 0.05;
-      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.24, 0), this.shared.willowMats[0], 0, 3.56, 0);
-      crownMain.scale.set(1.24, 0.86, 1.18);
-      crownMain.rotation.y = variant * 0.6;
-      const crownA = shadowMesh(visual, new THREE.IcosahedronGeometry(0.88, 0), this.shared.willowMats[1], 0.98, 3.34, 0.22);
-      crownA.scale.set(1.06, 0.8, 0.96);
-      const crownB = shadowMesh(visual, new THREE.IcosahedronGeometry(0.86, 0), this.shared.willowMats[2], -0.96, 3.3, -0.18);
-      crownB.scale.set(1.02, 0.8, 0.94);
-      extraTop = crownMain;
-      // Two drooping willow fronds keep the silhouette light.
-      const frondMat = gameMaterial(0x9cbc86, { roughness: 0.94 });
-      const frondSpecs: Array<[number, number, number, number]> = [
-        [0.9, 3.0, 0.5, 1.4], [-0.95, 2.95, -0.4, 1.5],
-      ];
-      for (const [fx, fy, fz, len] of frondSpecs) {
-        const frond = shadowMesh(visual, new THREE.ConeGeometry(0.16, len, 4), frondMat, fx, fy - len * 0.42, fz);
-        frond.rotation.x = Math.PI + Math.sin(fx * 5) * 0.18;
-        frond.rotation.z = Math.cos(fz * 5) * 0.16;
-        frond.scale.z = 0.62;
-      }
-      anchorY = 5.1;
-    } else if (treeKind === 'yew') {
-      // Yew: dark, dense columnar crown with red berries.
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.26, 0.42, 2.45, 5), this.shared.barkDark, 0, 1.22, 0);
-      trunk.rotation.y = variant * 0.33;
-      const layerSpecs: Array<[number, number, number]> = [[1.18, 1.65, 2.95], [1.02, 1.55, 3.85], [0.82, 1.42, 4.66], [0.6, 1.25, 5.38]];
-      layerSpecs.forEach(([r, h, y], i) => {
-        const layer = shadowMesh(visual, new THREE.ConeGeometry(r, h, 4), this.shared.yewMats[i % 3], 0, y, 0);
-        layer.rotation.y = variant * 0.4 + i * 0.55;
-        if (i === layerSpecs.length - 1) extraTop = layer;
+    // Chopped stump left behind while the tree regrows: sculpted KayKit Forest
+    // Nature cut-tree stump model, tinted bark brown and grounded at y = 0.
+    let stumpGeo: THREE.BufferGeometry | null = null;
+    try {
+      stumpGeo = bakedPropGeometry('prop.kaykitTreeCut', {
+        height: 0.72,
+        uniformTint: 0x7a5634,
+        tintStrength: 0.86,
+        maxTriangles: 360,
       });
-      const berryMat = gameMaterial(0xd63b2f, { emissive: 0x6e150e, emissiveIntensity: 0.55, roughness: 0.45 });
-      for (let i = 0; i < 2; i++) {
-        const a = (i / 2) * TAU + variant * 0.4;
-        const y = 2.9 + (i % 2) * 0.62;
-        const r = 1.05 - (i % 2) * 0.18;
-        shadowMesh(visual, new THREE.OctahedronGeometry(0.085, 0), berryMat, Math.cos(a) * r, y, Math.sin(a) * r);
-      }
-      anchorY = 6.05;
-    } else {
-      // Magic Tree: pale silver bark, teal-violet crown and glowing stars.
-      const trunk = shadowMesh(visual, new THREE.CylinderGeometry(0.27, 0.44, 2.65, 5), this.shared.magicBark, 0, 1.32, 0);
-      trunk.rotation.y = variant * 0.33;
-      const crownMain = shadowMesh(visual, new THREE.IcosahedronGeometry(1.38, 0), this.shared.magicMats[0], 0, 3.58, 0);
-      crownMain.scale.set(1.18, 1.0, 1.15);
-      crownMain.rotation.y = variant * 0.55;
-      const crownA = shadowMesh(visual, new THREE.IcosahedronGeometry(0.95, 0), this.shared.magicMats[1], 1.02, 3.42, 0.28);
-      crownA.scale.set(1.04, 0.86, 0.98);
-      const crownB = shadowMesh(visual, new THREE.IcosahedronGeometry(0.92, 0), this.shared.magicMats[2], -1.0, 3.36, -0.22);
-      crownB.scale.set(1.02, 0.84, 0.96);
-      const crownC = shadowMesh(visual, new THREE.IcosahedronGeometry(0.86, 0), this.shared.magicMats[1], 0.1, 4.42, -0.1);
-      crownC.rotation.y = variant;
-      extraTop = crownC;
-      const glowMat = new THREE.MeshBasicMaterial({ color: 0xa8fff4, transparent: true, opacity: 0.92, toneMapped: false, fog: false });
-      for (let i = 0; i < 2; i++) {
-        const a = (i / 2) * TAU + variant * 0.5;
-        const y = 2.95 + (i % 2) * 0.62;
-        const r = 1.32 - (i % 2) * 0.18;
-        const star = shadowMesh(visual, new THREE.OctahedronGeometry(0.09, 0), glowMat, Math.cos(a) * r, y, Math.sin(a) * r);
-        star.scale.set(0.8, 1.35, 0.8);
-      }
-      const violetMat = new THREE.MeshBasicMaterial({ color: 0xd7b3ff, transparent: true, opacity: 0.9, toneMapped: false, fog: false });
-      shadowMesh(visual, new THREE.OctahedronGeometry(0.075, 0), violetMat, Math.cos(0.5) * 0.86, 4.0, Math.sin(0.5) * 0.86);
-      anchorY = 6.35;
+    } catch {
+      stumpGeo = null;
     }
-
-    // Chopped stump left behind while the tree regrows.
-    shadowMesh(depletedVisual, new THREE.CylinderGeometry(0.32, 0.44, 0.58, 6), this.shared.trunkMat, 0, 0.29, 0);
-    shadowMesh(depletedVisual, new THREE.CylinderGeometry(0.29, 0.32, 0.065, 6), this.shared.stumpTopMat, 0, 0.6, 0);
-    const sprout = shadowMesh(depletedVisual, new THREE.ConeGeometry(0.16, 0.48, 5), this.shared.pineMats[2], 0.13, 0.83, 0.05);
-    sprout.rotation.z = -0.2;
+    if (stumpGeo) {
+      const stump = new THREE.Mesh(stumpGeo, paintedPropMaterial());
+      stump.name = `KaykitStump-${treeKind}`;
+      stump.castShadow = true;
+      stump.receiveShadow = true;
+      depletedVisual.add(stump);
+    } else {
+      shadowMesh(depletedVisual, new THREE.CylinderGeometry(0.32, 0.44, 0.58, 6), this.shared.trunkMat, 0, 0.29, 0);
+      shadowMesh(depletedVisual, new THREE.CylinderGeometry(0.29, 0.32, 0.065, 6), this.shared.stumpTopMat, 0, 0.6, 0);
+    }
     depletedVisual.visible = false;
 
     return anchorY;
   }
 
-  private buildRockPrototype(oreTier: OreKind, variant: number, visual: THREE.Group, depletedVisual: THREE.Group): void {
-    const stoneA = this.shared.rockMats[(variant + 1) % 3];
-    const stoneB = this.shared.rockMats[(variant + 2) % 3];
-    // Each ore tier bakes its own coloured vein material into the prototype,
-    // then every tier is drawn as its own InstancedMesh batch.
-    const crystalMat = this.shared.crystalMats[oreTier] ?? this.oreProtoCrystalMat;
-    const main = shadowMesh(visual, new THREE.DodecahedronGeometry(0.98, 0), stoneA, 0, 0.62, 0);
-    main.scale.set(1.12, 0.9, 1.04);
-    main.rotation.set(0.25, 0.7, 0.12);
-    void stoneB;
-
-    // Every ore vein crystal is a cheap 8-triangle octahedron.
-    const crystalGeo = new THREE.OctahedronGeometry(1, 0);
-    const baseSpecs: Array<[number, number, number, number, number, number]> = [
-      [0.24, 1.12, 0.06, 0.24, 0.64, 0.05],
-      [-0.38, 0.98, 0.22, 0.18, 0.48, -0.24],
-      [0.06, 1.24, -0.32, 0.2, 0.52, 0.16],
-      [-0.12, 0.96, -0.08, 0.14, 0.36, -0.08],
-    ];
-    // Tier-specific vein layouts: copper gets warm clustered shards, tin small
-    // rounded nuggets, iron chunky dark-blooded spikes, mithril tall crystal
-    // spires and runite a dense crown of large shards.
-    const specs = oreTier === 'runite'
-      ? [...baseSpecs, [0.42, 0.84, 0.34, 0.19, 0.52, 0.3], [-0.32, 1.24, -0.12, 0.18, 0.56, -0.32]]
-      : oreTier === 'mithril'
-        ? [...baseSpecs, [0.42, 0.84, 0.34, 0.17, 0.48, 0.3], [-0.3, 1.24, -0.12, 0.16, 0.52, -0.32]]
-        : oreTier === 'iron'
-          ? [...baseSpecs, [0.48, 0.88, 0.22, 0.21, 0.54, 0.36]]
-          : oreTier === 'tin'
-            ? [...baseSpecs, [0.46, 0.76, 0.38, 0.15, 0.26, 0.32]]
-            : baseSpecs;
-    specs.forEach(([cx, cy, cz, sx, sy, rz], i) => {
-      const crystal = shadowMesh(visual, crystalGeo, crystalMat, cx, cy, cz);
-      crystal.scale.set(sx, sy, sx);
-      crystal.rotation.set(0.12 * (i - 1), i * 0.7, rz);
-    });
-
-    const rubbleMat = this.shared.rockMats[1];
-    for (const [rx, ry, rz, s] of [[0.2, 0.18, 0.12, 0.34], [-0.35, 0.15, -0.1, 0.28], [0.05, 0.13, -0.38, 0.24]] as const) {
-      const chunk = shadowMesh(depletedVisual, new THREE.IcosahedronGeometry(s, 0), rubbleMat, rx, ry, rz);
-      chunk.rotation.set(rx * 3, rz * 4, ry * 5);
-      chunk.scale.y = 0.72;
+  /**
+   * Organic, multi-faceted craggy ore boulder (~1.45 wide x 1.05 tall x 1.18 deep)
+   * grounded flush at box.min.y = 0. Built from a faceted icosahedron displaced
+   * by deterministic ridge noise so it never reads as a hexagonal wall block.
+   */
+  private makeOreBoulderGeometry(): THREE.BufferGeometry {
+    const source = new THREE.IcosahedronGeometry(1, 2);
+    const geo = source.index ? source.toNonIndexed() : source;
+    if (geo !== source) source.dispose();
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const len = Math.hypot(x, y, z) || 1;
+      const nx = x / len;
+      const ny = y / len;
+      const nz = z / len;
+      const phi = Math.atan2(nz, nx);
+      // Craggy faceted ridges: broad angular lobes plus finer rock fractures.
+      const ridge =
+        0.105 * Math.sin(phi * 3 + ny * 2.6) +
+        0.07 * Math.cos(phi * 5 - ny * 4.1 + 0.7) +
+        0.055 * Math.sin(nx * 4.3 + ny * 5.1 + nz * 3.7) +
+        0.04 * Math.cos(nz * 6.1 - nx * 4.7 + ny * 2.9);
+      const r = 1 + ridge;
+      // Squat the lower third slightly so the boulder sits heavy on the ground.
+      const lower = ny < -0.35 ? 0.84 : 1;
+      pos.setXYZ(i, nx * r * 0.725, ny * r * 0.525 * lower, nz * r * 0.60);
     }
-    const dullCrystal = shadowMesh(depletedVisual, crystalGeo, gameMaterial(0x8ba7a6, { roughness: 0.75 }), 0.16, 0.45, -0.1);
-    dullCrystal.scale.set(0.12, 0.24, 0.12);
-    depletedVisual.visible = false;
+    geo.computeBoundingBox();
+    const box = geo.boundingBox!;
+    const w = Math.max(0.01, box.max.x - box.min.x);
+    const h = Math.max(0.01, box.max.y - box.min.y);
+    const d = Math.max(0.01, box.max.z - box.min.z);
+    geo.scale(1.45 / w, 1.05 / h, 1.18 / d);
+    geo.computeBoundingBox();
+    const nb = geo.boundingBox!;
+    geo.translate(-(nb.min.x + nb.max.x) / 2, -nb.min.y, -(nb.min.z + nb.max.z) / 2);
+    geo.deleteAttribute('color');
+    geo.deleteAttribute('uv');
+    // Non-indexed faces share flat normals, giving crisp multi-faceted crags;
+    // box-projected UVs keep Rocks011 colour/normal/roughness maps crisp.
+    geo.computeVertexNormals();
+    ensureRockBoxUV(geo, 1.0);
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }
 
+  /**
+   * Broad, angular, low-profile metallic mineral veins embedded flush in the
+   * granite face: 4 faceted slabs (~0.45 wide x 0.20 thick) oriented tangent
+   * to the boulder surface normal and sunk ~60% into the rock.
+   */
+  private makeOreCrystalGeometry(oreTier: OreKind): THREE.BufferGeometry {
+    const slabs: THREE.BufferGeometry[] = [];
+    const up = new THREE.Vector3(0, 1, 0);
+    const rx = 0.725;
+    const ry = 0.525;
+    const rz = 0.60;
+    const cy = 0.525;
+    const clusterDirs: Array<[number, number, number]> = [
+      [0.06, 1.0, 0.1],
+      [0.64, 0.6, 0.58],
+      [0.7, 0.46, -0.52],
+      [-0.6, 0.56, -0.56],
+      [-0.64, 0.54, 0.5],
+    ];
+    const seed = oreTier.length * 1.37;
+    // 4 broad veins per boulder.
+    for (let c = 0; c < 4; c++) {
+      const dir = new THREE.Vector3(clusterDirs[c][0], clusterDirs[c][1], clusterDirs[c][2]).normalize();
+      // Center sits just inside the ellipsoid (60% of the 0.20 slab thickness buried).
+      const center = new THREE.Vector3(dir.x * rx * 0.94, cy + dir.y * ry * 0.94, dir.z * rz * 0.94);
+      const q = new THREE.Quaternion().setFromUnitVectors(up, dir);
+      q.multiply(new THREE.Quaternion().setFromAxisAngle(up, c * 1.1 + Math.sin(seed + c) * 0.35));
+      const slab = new THREE.CylinderGeometry(0.5, 0.43, 1, 5, 1);
+      slab.scale(0.45, 0.2, 0.34);
+      slab.applyMatrix4(new THREE.Matrix4().compose(center, q, new THREE.Vector3(1, 1, 1)));
+      slabs.push(slab);
+    }
+    const merged = mergeGeometries(slabs, false) ?? slabs[0];
+    for (const slab of slabs) if (slab !== merged) slab.dispose();
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+    return merged;
+  }
+
+  /** Low cracked granite rubble mound (~1.25 wide x 0.32 tall) for depleted veins. */
+  private makeOreRubbleGeometry(): THREE.BufferGeometry {
+    if (this.oreRubbleGeometry) return this.oreRubbleGeometry;
+    const parts: THREE.BufferGeometry[] = [];
+    const chunks: Array<[number, number, number, number, number, number, number]> = [
+      [0, 0.14, 0, 0.44, 0.78, 0.42, 0.3],
+      [-0.38, 0.1, 0.12, 0.3, 0.82, 0.32, 1.1],
+      [0.36, 0.1, -0.1, 0.33, 0.72, 0.3, 2.0],
+      [-0.12, 0.09, -0.32, 0.3, 0.8, 0.28, 2.7],
+      [0.2, 0.08, 0.32, 0.27, 0.76, 0.26, 3.4],
+      [-0.48, 0.06, -0.2, 0.22, 0.82, 0.22, 4.1],
+      [0.5, 0.06, 0.2, 0.22, 0.78, 0.22, 4.8],
+    ];
+    for (const [x, y, z, sx, sy, sz, rot] of chunks) {
+      const g = new THREE.DodecahedronGeometry(1, 0);
+      g.scale(sx, sy, sz);
+      g.rotateY(rot);
+      g.translate(x, y, z);
+      parts.push(g);
+    }
+    let merged = mergeGeometries(parts, false) ?? parts[0];
+    for (const part of parts) if (part !== merged) part.dispose();
+    merged.computeBoundingBox();
+    const box = merged.boundingBox!;
+    const w = Math.max(0.01, box.max.x - box.min.x);
+    const h = Math.max(0.01, box.max.y - box.min.y);
+    const d = Math.max(0.01, box.max.z - box.min.z);
+    merged.scale(1.25 / w, 0.32 / h, 1.02 / d);
+    merged.computeBoundingBox();
+    const nb = merged.boundingBox!;
+    merged.translate(-(nb.min.x + nb.max.x) / 2, -nb.min.y, -(nb.min.z + nb.max.z) / 2);
+    merged.deleteAttribute('color');
+    merged.deleteAttribute('uv');
+    merged = merged.index ? merged.toNonIndexed() : merged;
+    merged.computeVertexNormals();
+    ensureRockBoxUV(merged, 1.0);
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+    this.oreRubbleGeometry = merged;
+    return merged;
+  }
+
+  private oreRockPbrMaterial(): THREE.MeshStandardMaterial {
+    if (this.oreRockMaterial) return this.oreRockMaterial;
+    const colorMap = getPbrTexture('rocks011Color');
+    const normalMap = getPbrTexture('rocks011Normal');
+    const roughMap = getPbrTexture('rocks011Rough');
+    const material = new THREE.MeshStandardMaterial({
+      color: 0x8c96a4,
+      map: colorMap ?? undefined,
+      normalMap: normalMap ?? undefined,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: roughMap ?? undefined,
+      roughness: 0.85,
+      metalness: 0.03,
+      vertexColors: false,
+      flatShading: true,
+    });
+    if (colorMap) colorMap.colorSpace = THREE.SRGBColorSpace;
+    material.name = 'OreBoulderRocks011';
+    this.oreRockMaterial = material;
+    return material;
+  }
+
+  /** Darker weathered granite #64748b rubble material for mined-out veins. */
+  private oreRubblePbrMaterial(): THREE.MeshStandardMaterial {
+    if (this.oreRubbleMaterial) return this.oreRubbleMaterial;
+    const colorMap = getPbrTexture('rocks011Color');
+    const normalMap = getPbrTexture('rocks011Normal');
+    const roughMap = getPbrTexture('rocks011Rough');
+    const material = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      map: colorMap ?? undefined,
+      normalMap: normalMap ?? undefined,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: roughMap ?? undefined,
+      roughness: 0.85,
+      metalness: 0.03,
+      vertexColors: false,
+      flatShading: true,
+    });
+    if (colorMap) colorMap.colorSpace = THREE.SRGBColorSpace;
+    material.name = 'OreRubbleRocks011';
+    this.oreRubbleMaterial = material;
+    return material;
+  }
+
+  private oreCrystalMaterial(oreTier: OreKind): THREE.MeshStandardMaterial {
+    const existing = this.oreCrystalMaterials.get(oreTier);
+    if (existing) return existing;
+    const styles: Record<string, { color: number; emissive?: number; emissiveIntensity?: number; roughness: number; metalness: number }> = {
+      copper: { color: 0xd97706, roughness: 0.32, metalness: 0.65 },
+      tin: { color: 0xcbd5e1, roughness: 0.3, metalness: 0.7 },
+      iron: { color: 0x9a3412, roughness: 0.36, metalness: 0.55 },
+      coal: { color: 0x334155, roughness: 0.16, metalness: 0.42 },
+      mithril: { color: 0x68b5f8, emissive: 0x2f78b8, emissiveIntensity: 0.35, roughness: 0.22, metalness: 0.8 },
+      runite: { color: 0x14b8a6, emissive: 0x0f766e, emissiveIntensity: 0.45, roughness: 0.24, metalness: 0.5 },
+      titanium: { color: 0xf1f5f9, roughness: 0.22, metalness: 0.75 },
+      aether: { color: 0xa855f7, emissive: 0xa855f7, emissiveIntensity: 0.75, roughness: 0.24, metalness: 0.4 },
+      overclocked_core: { color: 0xffb347, emissive: 0xff7a1a, emissiveIntensity: 1.1, roughness: 0.24, metalness: 0.45 },
+    };
+    const style = styles[oreTier as string] ?? styles.copper;
+    const material = new THREE.MeshStandardMaterial({
+      color: style.color,
+      roughness: style.roughness,
+      metalness: style.metalness,
+      emissive: style.emissive ?? 0x000000,
+      emissiveIntensity: style.emissiveIntensity ?? 0,
+      flatShading: true,
+    });
+    material.name = `OreCrystal-${oreTier}`;
+    this.oreCrystalMaterials.set(oreTier, material);
+    return material;
+  }
+
+  private buildRockPrototype(oreTier: OreKind, _variant: number, visual: THREE.Group, depletedVisual: THREE.Group): void {
+    const boulder = new THREE.Mesh(this.makeOreBoulderGeometry(), this.oreRockPbrMaterial());
+    boulder.name = `OreBoulder-${oreTier}`;
+    visual.add(boulder);
+    depletedVisual.visible = false;
   }
 
   private buildTree(layout: GatherableLayout): void {
     const treeKind = layout.kind as TreeKind;
-    const key: string = treeKind;
+    // Four baked colour variants per tree kind give natural per-tree foliage variation.
+    const key = `${treeKind}:${((layout.variant % 4) + 4) % 4}`;
     if (!this.treeProtos.has(key)) {
       const protoVisual = new THREE.Group();
       const protoDepleted = new THREE.Group();
       const anchor = this.buildTreePrototype(treeKind, layout.variant, protoVisual, protoDepleted);
-      this.treeProtos.set(key, this.bakeColoredGeometry(protoVisual));
+      const parts = this.pendingTreeParts;
+      if (parts?.leaf) {
+        // Canopy stays a clean stylised green/violet mesh; bark lives on the
+        // separate trunk/branch geometry rendered through dedicated PBR bark.
+        const leafGeo = parts.leaf;
+        leafGeo.translate(0, -0.15, 0);
+        leafGeo.computeBoundingBox();
+        leafGeo.computeBoundingSphere();
+        this.treeProtos.set(key, leafGeo);
+        if (parts.trunk) {
+          const trunkGeo = parts.trunk;
+          trunkGeo.translate(0, -0.15, 0);
+          trunkGeo.computeBoundingBox();
+          trunkGeo.computeBoundingSphere();
+          this.treeTrunkProtos.set(key, trunkGeo);
+        }
+      } else {
+        const protoGeo = this.bakeColoredGeometry(protoVisual);
+        // Sink every trunk 0.15 units into the terrain so nothing floats.
+        protoGeo.translate(0, -0.15, 0);
+        protoGeo.computeBoundingBox();
+        protoGeo.computeBoundingSphere();
+        this.treeProtos.set(key, protoGeo);
+      }
       this.treeProtoAnchor.set(key, anchor);
       if (!this.stumpProto) this.stumpProto = this.bakeColoredGeometry(protoDepleted);
     }
@@ -2805,6 +5440,9 @@ export class World {
     this.trees.push(node);
     this.allNodes.push(node);
     this.nodeById.set(node.id, node);
+    // Solid trunk collider in the shared player/entity obstacle solver so no
+    // hero, wild animal or enemy can ever walk through a tree trunk.
+    this.colliders.push({ x: layout.x, z: layout.z, radius: 0.65, tag: 'tree-trunk' });
     this.registerResourceInstance(node, 'tree', key, layout.rotation, layout.scale);
   }
 
@@ -2812,11 +5450,8 @@ export class World {
     const oreTier = layout.oreTier ?? 'copper';
     const key: string = oreTier;
     if (!this.rockProtos.has(key)) {
-      const protoVisual = new THREE.Group();
-      const protoDepleted = new THREE.Group();
-      this.buildRockPrototype(oreTier, 0, protoVisual, protoDepleted);
-      this.rockProtos.set(key, this.bakeColoredGeometry(protoVisual));
-      if (!this.rockRubbleProto) this.rockRubbleProto = this.bakeColoredGeometry(protoDepleted);
+      this.rockProtos.set(key, this.makeOreBoulderGeometry());
+      this.rockCrystalProtos.set(key, this.makeOreCrystalGeometry(oreTier));
     }
     const info = ORE_INFO[oreTier];
     const root = new THREE.Group();
@@ -2833,7 +5468,7 @@ export class World {
       x: layout.x,
       z: layout.z,
       radius: layout.radius,
-      anchorY: 2.05 * layout.scale,
+      anchorY: 1.55 * layout.scale,
       hitsLeft: layout.maxHits,
       maxHits: layout.maxHits,
       depleted: false,
@@ -2849,17 +5484,28 @@ export class World {
     this.rocks.push(node);
     this.allNodes.push(node);
     this.nodeById.set(node.id, node);
+    const collider: CircleCollider = { x: node.x, z: node.z, radius: 0.68, tag: 'ore-rock' };
+    this.colliders.push(collider);
+    this.rockColliders.set(node, collider);
     this.registerResourceInstance(node, 'rock', key, layout.rotation, layout.scale);
   }
 
   private registerResourceInstance(node: ResourceNode, kind: 'tree' | 'rock', key: string, rotY: number, scale: number): void {
+    const protoGeometry = kind === 'tree' ? this.treeProtos.get(key) : this.rockProtos.get(key);
+    const bakedHeight = propGeometryHeight(protoGeometry);
+    // Ore boulders use a slightly lower height band so their wide 1.25-high
+    // craggy silhouette stays low and heavy instead of being upscaled.
+    const visualScale = kind === 'rock'
+      ? 1.0
+      : fitPropScale(bakedHeight, scale, TREE_PROP_HEIGHT_RANGE);
+    if (bakedHeight > 1e-6) node.anchorY = bakedHeight * visualScale;
     const base = new THREE.Matrix4().compose(
-      new THREE.Vector3(node.x, 0, node.z),
+      new THREE.Vector3(node.x, getTerrainHeight(node.x, node.z), node.z),
       new THREE.Quaternion().setFromAxisAngle(this.yAxis, rotY),
-      new THREE.Vector3(scale, scale, scale),
+      new THREE.Vector3(visualScale, visualScale, visualScale),
     );
-    this.resourceMeta.set(node, { chunkIndex: node.chunkIndex, rotY, scale, kind, key, base });
-    this.nodeBindings.set(node, { main: [], depleted: [], rotY, scale });
+    this.resourceMeta.set(node, { chunkIndex: node.chunkIndex, rotY, scale: visualScale, kind, key, base });
+    this.nodeBindings.set(node, { main: [], depleted: [], rotY, scale: visualScale });
   }
 
   /**
@@ -2870,12 +5516,29 @@ export class World {
   private finalizeResourceInstances(): void {
     this.resourceMergeMeshes.clear();
     this.resourceSlots.clear();
+    this.treeTrunkSlots.clear();
+    const rockGroups = new Map<string, Array<{ node: ResourceNode; meta: { rotY: number; scale: number; key: string; base: THREE.Matrix4 } }>>();
     for (const [node, meta] of this.resourceMeta) {
-      const geometry = meta.kind === 'tree' ? this.treeProtos.get(meta.key) : this.rockProtos.get(meta.key);
+      if (meta.kind === 'rock') {
+        let list = rockGroups.get(meta.key);
+        if (!list) {
+          list = [];
+          rockGroups.set(meta.key, list);
+        }
+        list.push({ node, meta });
+        continue;
+      }
+      const geometry = this.treeProtos.get(meta.key);
       if (!geometry) continue;
-      const mesh = new THREE.Mesh(geometry, this.instancedPropMat);
-      mesh.name = `Resource-${meta.kind}-${meta.key}`;
-      mesh.position.set(node.x, 0, node.z);
+      // Trees use the double-sided canopy material so merged leaves never look
+      // inside-out; rocks keep the shared single-sided prop material.
+      const mesh = new THREE.Mesh(geometry, meta.kind === 'tree' ? this.gltfTreeMat : this.instancedPropMat);
+      mesh.name = this.editable ? node.id : `Resource-${meta.kind}-${meta.key}`;
+      if (meta.kind === 'tree') {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+      mesh.position.set(node.x, getTerrainHeight(node.x, node.z), node.z);
       mesh.quaternion.setFromAxisAngle(this.yAxis, meta.rotY);
       mesh.scale.setScalar(meta.scale);
       mesh.updateMatrix();
@@ -2883,6 +5546,109 @@ export class World {
       mesh.frustumCulled = false;
       this.chunkGroups[node.chunkIndex].add(mesh);
       this.resourceMergeMeshes.set(mesh, node);
+    }
+    // Distant/merged canopy batches stay as before; bark gets one instanced
+    // batch per tree prototype so all trunks share a handful of draw calls.
+    const trunkGroups = new Map<string, Array<{ node: ResourceNode; meta: { rotY: number; scale: number; key: string; base: THREE.Matrix4 } }>>();
+    for (const [node, meta] of this.resourceMeta) {
+      if (meta.kind !== 'tree' || !this.treeTrunkProtos.has(meta.key)) continue;
+      let list = trunkGroups.get(meta.key);
+      if (!list) {
+        list = [];
+        trunkGroups.set(meta.key, list);
+      }
+      list.push({ node, meta });
+    }
+    for (const [key, entries] of trunkGroups) {
+      const geometry = this.treeTrunkProtos.get(key);
+      if (!geometry || entries.length === 0) continue;
+      const treeKind = key.split(':')[0] as TreeKind;
+      const material = this.barkMaterialFor(treeKind);
+      const mesh = new THREE.InstancedMesh(geometry, material, entries.length);
+      mesh.name = `TreeTrunks-${key}`;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      const barkTint = new THREE.Color(1, 1, 1);
+      for (let i = 0; i < entries.length; i++) {
+        const base = entries[i].meta.base;
+        mesh.setMatrixAt(i, base);
+        // White instance tint keeps the warm bark colour exact (no dark fallback).
+        mesh.setColorAt(i, barkTint);
+        this.treeTrunkSlots.set(entries[i].node, { mesh, index: i, base });
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      this.root.add(mesh);
+    }
+    this.finalizeOreRockBatches(rockGroups);
+  }
+
+  private barkMaterialFor(treeKind: TreeKind): THREE.Material {
+    switch (treeKind) {
+      case 'normal': return this.shared.barkNormal;
+      case 'oak': return this.shared.barkOak;
+      case 'pine': return this.shared.barkPine;
+      case 'willow': return this.shared.barkWillow;
+      case 'birch': return this.shared.barkBirch;
+      case 'magic': return this.shared.barkMagic;
+      case 'yew': return this.shared.barkOak;
+      default: return this.shared.barkNormal;
+    }
+  }
+
+  /**
+   * Ore boulders render through dedicated per-tier InstancedMeshes with the
+   * Rocks011 PBR material (stone) and metallic crystal material, keeping the
+   * textured cones to 16 draw calls instead of one-off atlas merges.
+   */
+  private finalizeOreRockBatches(
+    groups: Map<string, Array<{ node: ResourceNode; meta: { rotY: number; scale: number; key: string; base: THREE.Matrix4 } }>>,
+  ): void {
+    this.oreRockSlots.clear();
+    const rockMat = this.oreRockPbrMaterial();
+    const rubbleMat = this.oreRubblePbrMaterial();
+    const rubbleGeo = this.makeOreRubbleGeometry();
+    const white = new THREE.Color(1, 1, 1);
+    for (const [tier, entries] of groups) {
+      const rockGeo = this.rockProtos.get(tier);
+      const crystalGeo = this.rockCrystalProtos.get(tier);
+      if (!rockGeo || !crystalGeo || entries.length === 0) continue;
+      const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, entries.length);
+      rockMesh.name = `OreBoulders-${tier}`;
+      rockMesh.castShadow = true;
+      rockMesh.receiveShadow = true;
+      rockMesh.frustumCulled = false;
+      const crystalMesh = new THREE.InstancedMesh(crystalGeo, this.oreCrystalMaterial(tier as OreKind), entries.length);
+      crystalMesh.name = `OreCrystals-${tier}`;
+      crystalMesh.castShadow = true;
+      crystalMesh.receiveShadow = true;
+      crystalMesh.frustumCulled = false;
+      const rubbleMesh = new THREE.InstancedMesh(rubbleGeo, rubbleMat, entries.length);
+      rubbleMesh.name = `OreRubble-${tier}`;
+      rubbleMesh.castShadow = true;
+      rubbleMesh.receiveShadow = true;
+      rubbleMesh.frustumCulled = false;
+      entries.forEach(({ node, meta }, index) => {
+        rockMesh.setMatrixAt(index, meta.base);
+        rockMesh.setColorAt(index, white);
+        crystalMesh.setMatrixAt(index, meta.base);
+        // Rubble instances start hidden until this vein is mined out.
+        rubbleMesh.setMatrixAt(index, this.zeroMatrix);
+        this.oreRockSlots.set(node, {
+          rocks: rockMesh,
+          crystals: crystalMesh,
+          rubble: rubbleMesh,
+          index,
+          base: meta.base.clone(),
+        });
+      });
+      rockMesh.instanceMatrix.needsUpdate = true;
+      if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true;
+      crystalMesh.instanceMatrix.needsUpdate = true;
+      rubbleMesh.instanceMatrix.needsUpdate = true;
+      this.globalProps.add(rockMesh, crystalMesh, rubbleMesh);
     }
   }
 
@@ -2892,7 +5658,10 @@ export class World {
    * by editing positions in place, with no scene rebuild or reload.
    */
   private handleOpaqueMerged(merged: THREE.Mesh, offsets: Map<THREE.Mesh, { start: number; count: number }>): void {
+    merged.castShadow = true;
+    merged.receiveShadow = true;
     this.staticMergedMeshes.push(merged);
+    this.staticMergedHi.set(merged, merged.material as THREE.Material);
     this.atlasMaterial = Array.isArray(merged.material) ? merged.material[0] : merged.material;
     const pos = merged.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
     if (!pos || !(pos.array instanceof Float32Array)) return;
@@ -2928,7 +5697,7 @@ export class World {
     return this.graphicsQuality;
   }
 
-  /** Collects materials/meshes that the Low/High toggle swaps in place. */
+  /** Collects materials/meshes that the Low/Medium/Ultra presets swap in place. */
   private prepareGraphicsToggle(): void {
     if (this.graphicsPrepared) return;
     this.graphicsPrepared = true;
@@ -2945,7 +5714,11 @@ export class World {
       seen.add(material);
       const highColor = m.color ? m.color.clone() : null;
       // Plaza colour was a texture brightener; bring it back to a clean flat tint.
-      const lowColor = name === 'VillageCobblePlaza' && m.color ? new THREE.Color(1.08, 1.04, 0.96) : highColor;
+      const lowColor = (name === 'VillageCobblePlaza' || name.startsWith('BuildingFloorAprons')) && m.color
+        ? new THREE.Color(1.08, 1.04, 0.96)
+        : name.startsWith('RangerTeepee') && m.color
+          ? new THREE.Color(0x6f4d3d)
+          : highColor;
       this.mapMaterials.push({ material: m as THREE.Material & { map: THREE.Texture | null; color?: THREE.Color }, map: m.map, highColor, lowColor });
     };
     this.root.traverse((object) => {
@@ -2963,11 +5736,12 @@ export class World {
     });
   }
 
-  /** Switches world visuals between clean vertex-colour Low and textured High. */
+  /** Switches world visuals: Low = flat clean colours, Medium = HD textures, Ultra = textures + grass + animated water. */
   setGraphicsQuality(quality: GraphicsQuality): void {
     if (!this.graphicsPrepared) this.prepareGraphicsToggle();
     this.graphicsQuality = quality;
     const low = quality === 'low';
+    const ultra = quality === 'ultra';
     for (const entry of this.mapMaterials) {
       const material = entry.material;
       material.map = low ? null : entry.map;
@@ -2978,7 +5752,8 @@ export class World {
     }
     const highStatic = this.atlasMaterial ?? this.staticPropMat;
     for (const mesh of this.staticMergedMeshes) {
-      mesh.material = low ? this.lowStaticMat : highStatic;
+      const high = this.staticMergedHi.get(mesh) ?? highStatic;
+      mesh.material = low ? (high.side === THREE.DoubleSide ? this.lowTreeStaticMat : this.lowStaticMat) : high;
     }
     for (const mesh of this.staticPropMeshes) {
       mesh.material = low ? this.lowStaticMat : this.staticPropMat;
@@ -2990,7 +5765,7 @@ export class World {
     for (const slot of this.grassSlots) {
       const pos = slot.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = pos.array as Float32Array;
-      if (low) arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
+      if (!ultra) arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
       else arr.set(slot.mainPos, slot.start * 3);
       pos.needsUpdate = true;
     }
@@ -2999,7 +5774,8 @@ export class World {
     }
     if (low) {
       if (this.waterMap) this.waterMap.offset.set(0, 0);
-      if (this.waterFoamMat) (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.76;
+      if (this.waterHighlightMap) this.waterHighlightMap.offset.set(0, 0);
+      if (this.waterFoamMat) (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.62;
     }
   }
 
@@ -3062,6 +5838,17 @@ export class World {
 
   /** True anywhere on the continuous 280 x 280 landmass, except in water (bridges and docks are walkable). */
   canStandAt(x: number, z: number, margin = 0): boolean {
+    if (this.activeDungeonId) {
+      return dungeonWalkable(DUNGEON_BY_ID[this.activeDungeonId], x, z, 0.45 + margin);
+    }
+    if (this.robotActive) {
+      return (
+        x >= ROBOT_BOUNDS.minX + 2 + margin &&
+        x <= ROBOT_BOUNDS.maxX - 2 - margin &&
+        z >= ROBOT_BOUNDS.minZ + 2 + margin &&
+        z <= ROBOT_BOUNDS.maxZ - 2 - margin
+      );
+    }
     const limit = MAP_HALF - 2 - margin;
     if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
     if (!inWaterAt(x, z, 0.25 + margin)) return true;
@@ -3134,7 +5921,7 @@ export class World {
 
   /** Moves a hero with road, boundary and collider constraints. */
   resolveMovement(position: THREE.Vector3, dx: number, dz: number, radius = 0.42, skipCampfire = false): void {
-    const limit = MAP_HALF - 1;
+    const limit = 178;
     const margin = 0.25;
     // Substep large moves so fast frames can never tunnel through fences or rails.
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.35));
@@ -3143,8 +5930,16 @@ export class World {
     for (let i = 0; i < steps; i++) {
       const startX = position.x;
       const startZ = position.z;
-      position.x = clamp(position.x + stepX, -limit, limit);
-      position.z = clamp(position.z + stepZ, -limit, limit);
+      if (this.activeDungeonId) {
+        position.x += stepX;
+        position.z += stepZ;
+      } else if (this.robotActive) {
+        position.x = clamp(position.x + stepX, ROBOT_BOUNDS.minX + 1, ROBOT_BOUNDS.maxX - 1);
+        position.z = clamp(position.z + stepZ, ROBOT_BOUNDS.minZ + 1, ROBOT_BOUNDS.maxZ - 1);
+      } else {
+        position.x = clamp(position.x + stepX, -limit, limit);
+        position.z = clamp(position.z + stepZ, -limit, limit);
+      }
       if (!this.canStandAt(position.x, position.z, margin)) {
         if (this.canStandAt(position.x, startZ, margin)) {
           position.z = startZ;
@@ -3164,11 +5959,120 @@ export class World {
     this.pushOutOfColliders(position, radius, false);
   };
 
+  /** Shared wildlife/mob collision radius. */
+  static readonly CREATURE_RADIUS = 0.65;
+  /** Shared boss collision radius (larger bosses keep their bigger body radius). */
+  static readonly BOSS_ENTITY_RADIUS = 1.1;
+
+  /** Enemies use the exact same solid building/wall/fence/rock/tree/water colliders as the player. */
+  private resolveMobCircle = (position: THREE.Vector3, _radius: number): void => {
+    this.pushOutOfColliders(position, World.CREATURE_RADIUS, false);
+  };
+
+  private resolveBossCircle = (position: THREE.Vector3, radius: number): void => {
+    this.pushOutOfColliders(position, Math.max(World.BOSS_ENTITY_RADIUS, radius), false);
+  };
+
+  /** True when a circle at (x, z) overlaps any solid collider in the shared player array. */
+  private colliderBlockedAt(x: number, z: number, radius: number): boolean {
+    if (Math.abs(x) > 177 || Math.abs(z) > 177) return true;
+    const reach = COLLIDER_REACH + radius;
+    const minCx = Math.floor((x - reach) / COLLIDER_CELL);
+    const maxCx = Math.floor((x + reach) / COLLIDER_CELL);
+    const minCz = Math.floor((z - reach) / COLLIDER_CELL);
+    const maxCz = Math.floor((z + reach) / COLLIDER_CELL);
+    const query = ++this.colliderQuery;
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const list = this.colliderGrid.get(this.colliderKey(cx, cz));
+        if (!list) continue;
+        for (const collider of list) {
+          if (collider.disabled) continue;
+          if (collider.stamp === query) continue;
+          collider.stamp = query;
+          const ax = collider.x;
+          const az = collider.z;
+          const vx = (collider.x2 ?? ax) - ax;
+          const vz = (collider.z2 ?? az) - az;
+          const lenSq = vx * vx + vz * vz;
+          let px = ax;
+          let pz = az;
+          if (lenSq > 1e-8) {
+            const t = clamp(((x - ax) * vx + (z - az) * vz) / lenSq, 0, 1);
+            px = ax + vx * t;
+            pz = az + vz * t;
+          }
+          const dx = x - px;
+          const dz = z - pz;
+          const minDist = collider.radius + radius;
+          if (dx * dx + dz * dz < minDist * minDist) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Shared wildlife/livestock step: casts a 1.8-unit forward obstacle probe against the
+   * solid collider array; if blocked, steers ±75° parallel along the obstacle, then
+   * pushes the resulting position cleanly outside every solid collider.
+   */
+  stepCreature = (
+    x: number,
+    z: number,
+    radius: number,
+    dirX: number,
+    dirZ: number,
+    distance: number,
+  ): { x: number; z: number; dirX: number; dirZ: number; blocked: boolean } => {
+    const len = Math.hypot(dirX, dirZ);
+    if (len < 0.0001 || distance <= 0) {
+      this.creaturePoint.set(x, 0, z);
+      this.pushOutOfColliders(this.creaturePoint, radius, false);
+      return { x: this.creaturePoint.x, z: this.creaturePoint.z, dirX: 0, dirZ: 0, blocked: false };
+    }
+    const bx = dirX / len;
+    const bz = dirZ / len;
+    const steerAngles = [0, Math.PI * 5 / 12, -Math.PI * 5 / 12]; // 0°, +75°, -75°
+    // 1.8-unit forward obstacle probe sampled along the ray so thin walls/fences cannot be tunnelled.
+    const probeDistances = [0.3, 0.6, 0.9, 1.2, 1.5, 1.8];
+    let chosenX = bx;
+    let chosenZ = bz;
+    let found = false;
+    for (const angle of steerAngles) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const rx = bx * cos - bz * sin;
+      const rz = bx * sin + bz * cos;
+      let clear = true;
+      for (const d of probeDistances) {
+        if (this.colliderBlockedAt(x + rx * d, z + rz * d, radius)) {
+          clear = false;
+          break;
+        }
+      }
+      if (clear) {
+        chosenX = rx;
+        chosenZ = rz;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      this.creaturePoint.set(x, 0, z);
+      this.pushOutOfColliders(this.creaturePoint, radius, false);
+      return { x: this.creaturePoint.x, z: this.creaturePoint.z, dirX: 0, dirZ: 0, blocked: true };
+    }
+    this.creaturePoint.set(clamp(x + chosenX * distance, -177, 177), 0, clamp(z + chosenZ * distance, -177, 177));
+    this.pushOutOfColliders(this.creaturePoint, radius, false);
+    return { x: this.creaturePoint.x, z: this.creaturePoint.z, dirX: chosenX, dirZ: chosenZ, blocked: false };
+  };
+
   nearestLivingEnemy(position: THREE.Vector3, maxDist = 2.9): Enemy | null {
     let best: Enemy | null = null;
     let bestDist = maxDist;
     for (const enemy of this.enemies) {
-      if (!enemy.alive) continue;
+      if (!enemy.alive || !enemy.root.visible) continue;
       const dist = Math.hypot(enemy.root.position.x - position.x, enemy.root.position.z - position.z);
       if (dist < bestDist) {
         best = enemy;
@@ -3247,7 +6151,7 @@ export class World {
     for (const node of this.allNodes) {
       const state = states[node.id];
       if (state && state.depleted) {
-        const remaining = clamp(Math.round(Number(state.respawnAt) || RESOURCE_RESPAWN_MS), 250, RESOURCE_RESPAWN_MS);
+        const remaining = clamp(Math.round(Number(state.respawnAt) || this.resourceRespawnMs(node)), 250, 120000);
         const respawnAt = nowMs + remaining;
         node.hitsLeft = 0;
         if (!node.depleted || Math.abs(node.respawnAt - respawnAt) > 450) {
@@ -3269,8 +6173,28 @@ export class World {
     const changed = node.depleted !== depleted;
     node.depleted = depleted;
     node.visual.visible = !depleted;
-    node.depletedVisual.visible = depleted;
+    node.depletedVisual.visible = false;
     if (depleted) node.shake = 0;
+    // Active ore boulders block the player and enemies; mined-out rocks release the collider.
+    const rockCollider = this.rockColliders.get(node);
+    if (rockCollider) rockCollider.disabled = depleted;
+    const oreSlot = this.oreRockSlots.get(node);
+    if (oreSlot) {
+      // Depleted state: hide crystals and the full boulder via zero-scale
+      // instance matrices and reveal the low cracked rubble mound (0.32 tall).
+      oreSlot.crystals.setMatrixAt(oreSlot.index, depleted ? this.zeroMatrix : oreSlot.base);
+      oreSlot.rocks.setMatrixAt(oreSlot.index, depleted ? this.zeroMatrix : oreSlot.base);
+      oreSlot.rubble.setMatrixAt(oreSlot.index, depleted ? oreSlot.base : this.zeroMatrix);
+      oreSlot.crystals.instanceMatrix.needsUpdate = true;
+      oreSlot.rocks.instanceMatrix.needsUpdate = true;
+      oreSlot.rubble.instanceMatrix.needsUpdate = true;
+      return;
+    }
+    const trunkSlot = this.treeTrunkSlots.get(node);
+    if (trunkSlot) {
+      trunkSlot.mesh.setMatrixAt(trunkSlot.index, depleted ? this.zeroMatrix : trunkSlot.base);
+      trunkSlot.mesh.instanceMatrix.needsUpdate = true;
+    }
     const slot = this.resourceSlots.get(node);
     const meta = this.resourceMeta.get(node);
     if (!slot || !meta || !changed) return;
@@ -3280,9 +6204,10 @@ export class World {
     const arr = pos.array as Float32Array;
     if (depleted) {
       arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
-      const proto = meta.kind === 'tree' ? this.stumpProto : this.rockRubbleProto;
-      if (proto && !slot.depletedMesh) {
-        const stump = new THREE.Mesh(proto, this.instancedPropMat);
+      // Trees leave a small stump; mined ore rocks vanish completely (zero scale
+      // in the batched mesh) with no leftover boulder mesh.
+      if (meta.kind === 'tree' && this.stumpProto && !slot.depletedMesh) {
+        const stump = new THREE.Mesh(this.stumpProto, this.instancedPropMat);
         stump.name = `Depleted-${node.id}`;
         stump.position.set(node.x, 0, node.z);
         stump.rotation.y = meta.rotY;
@@ -3303,6 +6228,13 @@ export class World {
     pos.needsUpdate = true;
   }
 
+  /** Marks a Tiled reward chest as opened and hides its 3D instance. */
+  openTiledChest(chest: TiledLootChest): void {
+    if (chest.opened) return;
+    chest.opened = true;
+    chest.hide();
+  }
+
   findInteraction(position: THREE.Vector3, skills: SkillsState, upgrades: Upgrades): InteractionTarget | null {
     let best: InteractionTarget | null = null;
     let bestGap = Infinity;
@@ -3310,7 +6242,9 @@ export class World {
 
     for (const station of STATIONS) {
       const dist = Math.hypot(position.x - station.x, position.z - station.z);
-      const gap = dist - station.radius;
+      // Iron Lattice dungeon entrances win over nearby side terminals at the bunker.
+      const reach = station.radius + (station.id.startsWith('enter_robot_') ? 0.8 : 0);
+      const gap = dist - reach;
       if (gap > range || gap >= bestGap) continue;
       bestGap = gap;
       best = {
@@ -3327,9 +6261,48 @@ export class World {
       };
     }
 
+    for (const interactable of this.tiledInteractables) {
+      const dist = Math.hypot(position.x - interactable.x, position.z - interactable.z);
+      const gap = dist - 0.95;
+      if (gap > range || gap >= bestGap) continue;
+      bestGap = gap;
+      best = {
+        kind: 'station',
+        verb: interactable.verb,
+        anchor: this.interactionAnchor.set(interactable.x, 1.15, interactable.z),
+        distance: dist,
+        node: null,
+        blocked: null,
+        station: interactable.station,
+        enemy: null,
+        boss: null,
+        livestock: null,
+      };
+    }
+
+    for (const chest of this.tiledChests) {
+      const dist = Math.hypot(position.x - chest.x, position.z - chest.z);
+      const gap = dist - 0.7;
+      if (gap > range || gap >= bestGap) continue;
+      bestGap = gap;
+      best = {
+        kind: 'chest',
+        verb: chest.opened ? 'Search Chest' : 'Open Chest',
+        anchor: this.interactionAnchor.set(chest.x, 1.15, chest.z),
+        distance: dist,
+        node: null,
+        blocked: null,
+        station: null,
+        enemy: null,
+        boss: null,
+        chest,
+      };
+    }
+
     // Only nearby resource nodes are checked (spatial grid, 8-unit bucket scan).
+    // Depleted ore/tree nodes still show a prompt so players know why they wait.
     this.forEachNodeNear(position.x, position.z, 8, (node) => {
-      if (node.depleted) return;
+      if (node.kind === 'fish' && node.depleted) return;
       const nodeRange = node.kind === 'fish' ? 4.2 : range;
       const dist = Math.hypot(position.x - node.x, position.z - node.z);
       const gap = dist - node.radius;
@@ -3339,14 +6312,18 @@ export class World {
       let verb = 'Chop';
       if (node.kind === 'rock') {
         kind = 'rock';
-        verb = 'Mine';
-        if (node.oreTier !== 'none') blocked = harvestCheck('ore', node.oreTier, skills, upgrades).blocked;
+        const oreName = orePromptName(node.oreTier);
+        verb = node.depleted ? `${oreName} (Depleted)` : `Mine ${oreName}`;
+        if (!node.depleted && node.oreTier !== 'none') blocked = harvestCheck('ore', node.oreTier, skills, upgrades).blocked;
       } else if (node.kind === 'fish') {
         kind = 'fish';
         verb = 'Fish';
         if (node.fishKind !== 'none') blocked = harvestCheck('fish', node.fishKind, skills, upgrades).blocked;
-      } else if (node.treeKind !== 'none') {
-        blocked = harvestCheck('tree', node.treeKind, skills, upgrades).blocked;
+      } else {
+        kind = 'tree';
+        const treeName = treePromptName(node.treeKind);
+        verb = node.depleted ? `${treeName} (Stump)` : `Chop ${treeName}`;
+        if (!node.depleted && node.treeKind !== 'none') blocked = harvestCheck('tree', node.treeKind, skills, upgrades).blocked;
       }
       bestGap = gap;
       best = {
@@ -3385,7 +6362,7 @@ export class World {
     }
 
     for (const enemy of this.enemies) {
-      if (!enemy.alive) continue;
+      if (!enemy.alive || !enemy.root.visible) continue;
       const dist = Math.hypot(enemy.root.position.x - position.x, enemy.root.position.z - position.z);
       const gap = dist - 0.62;
       if (gap > range || gap >= bestGap) continue;
@@ -3427,6 +6404,18 @@ export class World {
     return best;
   }
 
+  /** RuneScape-style per-tier node respawn timers. */
+  private resourceRespawnMs(node: ResourceNode): number {
+    if (node.kind === 'rock') return 120000;
+    if (node.kind !== 'fish') {
+      const tree = String(node.treeKind);
+      if (tree === 'yew' || tree === 'magic') return 45000;
+      if (tree === 'oak' || tree === 'willow') return 24000;
+      return 14000;
+    }
+    return RESOURCE_RESPAWN_MS;
+  }
+
   /** Applies one harvest hit and returns the gathered item, or null if depleted. */
   harvest(node: ResourceNode, nowMs: number): GatherResult | null {
     if (node.depleted || node.hitsLeft <= 0) return null;
@@ -3461,7 +6450,7 @@ export class World {
     node.shake = 0.4;
     const depleted = node.hitsLeft <= 0;
     if (depleted) {
-      node.respawnAt = nowMs + RESOURCE_RESPAWN_MS;
+      node.respawnAt = nowMs + this.resourceRespawnMs(node);
       this.setNodeDepleted(node, true);
     }
     return {
@@ -3484,7 +6473,7 @@ export class World {
     node.hitsLeft = clamp(hitsLeft, 0, node.maxHits);
     node.shake = 0.4;
     if (depleted) {
-      node.respawnAt = nowMs + RESOURCE_RESPAWN_MS;
+      node.respawnAt = nowMs + this.resourceRespawnMs(node);
       this.setNodeDepleted(node, true);
     } else if (node.depleted) {
       this.setNodeDepleted(node, false);
@@ -3513,9 +6502,13 @@ export class World {
       this.setNodeDepleted(node, false);
       if (this.nodeBindings.has(node)) this.applyNodeShake(node, 0);
     }
-    for (const enemy of this.enemies) enemy.reset();
+    for (const enemy of this.enemies) {
+      enemy.reset();
+      if (!this.robotEnemyEnabled() && ROBOT_ENEMY_KINDS.has(enemy.kind)) enemy.root.visible = false;
+    }
     for (const boss of this.bosses) boss.reset();
     this.herd.reset();
+    this.wildlife.reset();
   }
 
   // ---------------------------------------------------------------------------
@@ -3529,10 +6522,15 @@ export class World {
     const px = options.playerPos.x;
     const pz = options.playerPos.z;
     this.simTickCount += 1;
-    this.updateChunks(px, pz);
     this.updateNearbyNodes(px, pz);
     this.runSimulationTick(SIM_STEP, options);
-    this.herd.update(SIM_STEP, this.lastTime, px, pz);
+  }
+
+  /** Per-frame fauna update: smooth dt movement, turning and AnimationMixer steps. */
+  tickFauna(dt: number, time: number, px: number, pz: number, sneaking = false): void {
+    const step = Math.min(Math.max(dt, 0), 0.05);
+    this.herd.update(step, time, px, pz, this.stepCreature);
+    this.wildlife.update(step, time, px, pz, sneaking, this.stepCreature, (ax, az, bx, bz) => this.hasLineOfSight(ax, az, bx, bz));
   }
 
   /** Fixed 150ms tick: only entities within 40 units of the hero are simulated. */
@@ -3551,6 +6549,11 @@ export class World {
     });
 
     for (const enemy of this.enemies) {
+      if (!this.robotEnemyEnabled() && ROBOT_ENEMY_KINDS.has(enemy.kind)) {
+        enemy.sleep();
+        if (enemy.root.visible) enemy.root.visible = false;
+        continue;
+      }
       const ex = enemy.root.position.x - options.playerPos.x;
       const ez = enemy.root.position.z - options.playerPos.z;
       if (ex * ex + ez * ez > ENTITY_SLEEP_SQ) {
@@ -3558,7 +6561,15 @@ export class World {
         continue;
       }
       enemy.wake();
-      enemy.simulationTick(step, options.playerPos, options.playerAlive, options.onEnemyStrike, this.resolveCircle);
+      enemy.simulationTick(
+        step,
+        options.playerPos,
+        options.playerAlive,
+        options.onEnemyStrike,
+        this.resolveMobCircle,
+        // Enemies can never see, aggro or attack a player standing inside any enterable building.
+        (ax, az, bx, bz) => !isInsideEnterableBuilding(bx, bz, 0.25) && this.hasLineOfSight(ax, az, bx, bz),
+      );
     }
 
     // Bosses: host runs the AI at 10Hz, clients replay snapshots every frame.
@@ -3571,10 +6582,16 @@ export class World {
       }
       boss.wake();
       if (options.hostBoss) {
+        // Bosses only acquire targets they can actually see (no aggro through
+        // solid building walls or across interior/exterior boundaries).
+        const visibleTargets = (options.bossTargets ?? []).filter((target) =>
+          !isInsideEnterableBuilding(target.x, target.z, 0.25) &&
+          this.hasLineOfSight(boss.root.position.x, boss.root.position.z, target.x, target.z),
+        );
         boss.simulationTick(
           step,
-          options.bossTargets ?? [],
-          this.resolveCircle,
+          visibleTargets,
+          this.resolveBossCircle,
           (event) => options.onBossImpact?.(boss.def.id, event),
         );
       }
@@ -3585,9 +6602,13 @@ export class World {
     // Keep the latest frame state for the 150ms simulation interval.
     this.lastOptions = options;
     this.lastTime = time;
+    // Advance the time-sliced chunk queue once per rAF (max 1 enter per frame).
+    this.updateChunks(options.playerPos.x, options.playerPos.z);
     // Simulation states are authoritative now; no interpolation offset.
     const alpha = 1;
 
+    // Pooled contact shadows under every nearby grounded entity and tree.
+    this.updateContactShadowPool(options.playerPos.x, options.playerPos.z, options.contactEmitters);
     // Resource shake and fish bob animation (40-unit active list only).
     const nearby = this.nearbyNodes;
     for (let index = 0; index < nearby.length; index++) {
@@ -3608,6 +6629,9 @@ export class World {
       }
     }
 
+    this.updateLanternLights(options.playerPos.x, options.playerPos.z, time);
+    this.updateAmbientParticles(time);
+
     // Campfire flames, embers and light.
     for (const flame of this.flames) {
       const flicker = 0.9 + 0.2 * Math.sin(time * 9 + flame.phase) + 0.07 * Math.sin(time * 23 + flame.phase * 1.7);
@@ -3617,6 +6641,9 @@ export class World {
     }
     if (this.fireLight) {
       this.fireLight.intensity = this.fireLightBase * (0.86 + 0.1 * Math.sin(time * 11) + 0.06 * Math.sin(time * 23 + 1.3));
+    }
+    for (const entry of this.fireLights) {
+      entry.light.intensity = entry.base * (0.86 + 0.1 * Math.sin(time * 11 + entry.phase) + 0.06 * Math.sin(time * 23 + 1.3 + entry.phase));
     }
     for (const ember of this.embers) {
       const cycle = 2.4;
@@ -3633,36 +6660,65 @@ export class World {
       ember.mesh.rotation.y = time * 1.4 + ember.seed;
     }
 
-    // Fishing spot visuals only draw near the player (far spots sleep).
-    if (Number.isFinite(options.playerPos.x)) {
-      for (const spot of this.fishingSpots) {
-        const dx = spot.x - options.playerPos.x;
-        const dz = spot.z - options.playerPos.z;
-        spot.root.visible = dx * dx + dz * dz < 30 * 30;
+    // Water: simple UV offset scrolling only. No vertex displacement, bump
+    // map work or per-frame buffer uploads; foam stays a gentle alpha pulse.
+    // Only Ultra animates water and foam; Low and Medium stay clean and static.
+    if (this.waterTimeUniform) this.waterTimeUniform.value = time;
+    if (this.graphicsQuality === 'ultra') {
+      if (this.waterMap) {
+        // Scroll ripple normal/bump along the river centreline v only at 0.18 u/s.
+        // River UV v follows channel arc length; scrolling v flows downstream.
+        this.waterMap.offset.x = 0;
+        this.waterMap.offset.y = (-time * 0.18) % 1;
+      }
+      if (this.waterHighlightMap) {
+        // Keep the subtle #38bdf8 ripple highlights in sync with the river surface.
+        this.waterHighlightMap.offset.x = 0;
+        this.waterHighlightMap.offset.y = (-time * 0.18) % 1;
+      }
+      if (this.waterFoamMap) {
+        // Foam UV u runs along the bank, so scroll along x to follow the current.
+        this.waterFoamMap.offset.x = (-time * 0.18) % 1;
+        this.waterFoamMap.offset.y = 0;
+      }
+      if (this.waterFoamMat) {
+        (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.62 + 0.09 * Math.sin(time * 1.8);
       }
     }
 
-    // Water: simple UV offset scrolling only. No vertex displacement, bump
-    // map work or per-frame buffer uploads; foam stays a gentle alpha pulse.
-    // Low mode freezes water and hides foam for a clean static look.
-    if (this.graphicsQuality === 'high') {
-      if (this.waterMap) {
-        this.waterMap.offset.x = (time * 0.022) % 1;
-        this.waterMap.offset.y = (time * 0.03) % 1;
+    // Animate the portal swirl and floating NPC quest markers (10 sprites max).
+    if (this.riftGatePortal && this.riftGateOpen) {
+      this.riftGatePortal.rotation.z = time * 0.35;
+      if (this.riftGateSwirl) {
+        const pulse = 0.94 + 0.06 * Math.sin(time * 4.2);
+        this.riftGateSwirl.scale.setScalar(pulse);
+        (this.riftGateSwirl.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.16 * Math.sin(time * 3.1);
       }
-      if (this.waterFoamMap) {
-        this.waterFoamMap.offset.x = (time * 0.085) % 1;
-        this.waterFoamMap.offset.y = 0.02 * Math.sin(time * 1.1);
-      }
-      if (this.waterFoamMat) {
-        (this.waterFoamMat as THREE.MeshBasicMaterial).opacity = 0.76 + 0.1 * Math.sin(time * 1.8);
-      }
+      if (this.riftGateLight) this.riftGateLight.intensity = 30 + 8 * Math.sin(time * 4.4);
+    }
+    for (const entry of this.npcMarkerSprites.values()) {
+      if (!entry.sprite.visible) continue;
+      const pulse = 0.92 + 0.08 * Math.sin(time * 3.2 + entry.phase);
+      entry.sprite.scale.set(pulse, pulse, 1);
+      entry.sprite.position.y = entry.baseY + 0.06 * Math.sin(time * 2.1 + entry.phase);
     }
 
     // Rising spark particles: all emitters share one global InstancedMesh.
     const sparkDummy = this.sparkDummy;
     const px = options.playerPos.x;
     const pz = options.playerPos.z;
+    // Gentle wind sway on instanced biome foliage and merged choppable tree canopies.
+    updateBiomeFoliageWind(time);
+    updateFrontierLivestock(time);
+    staticWindUniform.value = time;
+    if (this.reedWindUniform) this.reedWindUniform.value = time;
+    updateFinalStoryMotion.call(this as unknown as WorldBuilderThis, time);
+    this.updateAmbientLife(time, dt);
+    // Walk-in building roofs hide while the hero stands inside.
+    updateEnterableRoofs.call(this as unknown as WorldBuilderThis, px, pz);
+    updateSunvaleBarnRoof(px, pz);
+    // Torch flames flicker only in the active dungeon chamber.
+    if (this.activeDungeonId) updateDungeonTorches(this as unknown as WorldBuilderThis, time);
     let anySparkNear = false;
     let sparkDirty = false;
     for (const source of this.sparkSources) {
@@ -3737,45 +6793,33 @@ export class World {
       this.lavaMats[1].emissiveIntensity = 1.0 + 0.34 * Math.sin(time * 2.7 + 1);
     }
 
-    // Fireflies.
-    if (this.fireflyPoints) {
-      // Fireflies only belong to the damp green regions; dry regions skip the draw.
-      let nearestZone = ZONES[0];
-      let nearestSq = Infinity;
-      for (const zone of ZONES) {
-        const zdx = zone.x - options.playerPos.x;
-        const zdz = zone.z - options.playerPos.z;
-        const dsq = zdx * zdx + zdz * zdz;
-        if (dsq < nearestSq) {
-          nearestSq = dsq;
-          nearestZone = zone;
-        }
-      }
-      const showFireflies = nearestSq <= ENTITY_SLEEP_SQ
-        && nearestZone.id !== 'quarry'
-        && nearestZone.id !== 'summit'
-        && nearestZone.id !== 'wilderness';
-      if (this.fireflyPoints.visible !== showFireflies) this.fireflyPoints.visible = showFireflies;
-      if (showFireflies) {
-        const attr = this.fireflyPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-        const array = attr.array as Float32Array;
-        const count = array.length / 3;
-        for (let i = 0; i < count; i++) {
-          const bx = this.fireflyBase[i * 3];
-          const by = this.fireflyBase[i * 3 + 1];
-          const bz = this.fireflyBase[i * 3 + 2];
-          array[i * 3] = bx + Math.sin(time * 0.55 + i * 1.7) * 0.9;
-          array[i * 3 + 1] = by + Math.sin(time * 0.9 + i * 2.3) * 0.42;
-          array[i * 3 + 2] = bz + Math.cos(time * 0.47 + i * 0.9) * 0.9;
-        }
-        attr.needsUpdate = true;
+    if (this.robotActive) {
+      for (let i = 0; i < this.robotGlowMats.length; i++) {
+        this.robotGlowMats[i].emissiveIntensity = 1.35 + 0.35 * Math.sin(time * 3.1 + i * 1.7);
       }
     }
+
+    // World-anchored 120-particle ambient system; individual particles drift in
+    // world space and only respawn near the camera when their lifetime ends.
+    updateAmbientParticles.call(
+      this as unknown as WorldBuilderThis,
+      dt,
+      time,
+      options.playerPos.x,
+      options.playerPos.z,
+      Boolean(this.activeDungeonId) && !this.robotActive,
+      this.robotActive,
+    );
 
     // Pasture herd movement and respawns run on the 150ms interval tick.
 
     // Per-frame visuals for nearby entities.
     for (const enemy of this.enemies) {
+      if (!this.robotEnemyEnabled() && ROBOT_ENEMY_KINDS.has(enemy.kind)) {
+        enemy.sleep();
+        if (enemy.root.visible) enemy.root.visible = false;
+        continue;
+      }
       const ex = enemy.root.position.x - options.playerPos.x;
       const ez = enemy.root.position.z - options.playerPos.z;
       if (ex * ex + ez * ez > ENTITY_SLEEP_SQ) {
@@ -3783,6 +6827,7 @@ export class World {
         continue;
       }
       enemy.wake();
+      enemy.setOverheadContext(options.playerCombatLevel ?? 1, options.lockedEnemy === enemy);
       enemy.updateVisual(dt, alpha);
     }
 
@@ -3804,6 +6849,8 @@ export class World {
       window.clearInterval(this.simTimer);
       this.simTimer = 0;
     }
+    this.wildlife.dispose();
+    this.herd.dispose();
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     this.root.traverse((object) => {

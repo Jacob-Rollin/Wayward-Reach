@@ -32,6 +32,39 @@ export function sampleCurve(points: Array<[number, number]>, divisions: number):
   return curve.getSpacedPoints(divisions).map((p) => ({ x: p.x, z: p.z }));
 }
 
+/**
+ * Box-projects world-space UVs from vertex normals so weathered granite PBR
+ * maps tile correctly across baked GLB rocks and stones.
+ */
+export function ensureRockBoxUV(geometry: THREE.BufferGeometry, tile = 1.0): THREE.BufferGeometry {
+  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
+  const pos = geometry.getAttribute('position');
+  const norm = geometry.getAttribute('normal');
+  if (!pos || !norm) return geometry;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ax = Math.abs(norm.getX(i));
+    const ay = Math.abs(norm.getY(i));
+    const az = Math.abs(norm.getZ(i));
+    if (ax >= ay && ax >= az) {
+      uv[i * 2] = z * tile;
+      uv[i * 2 + 1] = y * tile;
+    } else if (ay >= ax && ay >= az) {
+      uv[i * 2] = x * tile;
+      uv[i * 2 + 1] = z * tile;
+    } else {
+      uv[i * 2] = x * tile;
+      uv[i * 2 + 1] = y * tile;
+    }
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.getAttribute('uv').needsUpdate = true;
+  return geometry;
+}
+
 export function triangleGeometry(points: Array<[number, number, number]>): THREE.BufferGeometry {
   const positions = new Float32Array(points.flat());
   const geometry = new THREE.BufferGeometry();

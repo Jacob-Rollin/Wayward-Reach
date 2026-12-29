@@ -5,6 +5,7 @@ import { sanitizeWorn } from './equipment';
 import { BOW_ORDER, GEAR_TIER_ORDER, SHIELD_ORDER } from './skills';
 import { BOSS_IDS, type BossAnimState, type BossAttackShape, type BossNetState, type GroundDrop, type PartyCounters, type PartySnapshot, type PvpNetEvent, type ResourceSyncState, type Upgrades } from './party';
 import type { BossId, BowKind, GearSlot, GearTier, ShieldTier } from './types';
+import { AWAKEN_SLOTS, BOUNTIES, MAX_AWAKEN_LEVEL, type AwakenSlot } from './bounties';
 
 // ---------------------------------------------------------------------------
 // Sanitising snapshots received from the network
@@ -20,13 +21,13 @@ export function sanitizeInventory(raw: unknown): PartyInventory {
   const value = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const result = defaultInventory();
   for (const item of INVENTORY_ITEMS) {
-    result[item.key] = finiteInt(value[item.key]);
+    result[item.key] = finiteInt(value[item.key], 0, item.key === 'coins' ? 99_999_999 : 99999);
   }
   return result;
 }
 
 function isGearTier(value: unknown): value is GearTier {
-  return value === 'bronze' || value === 'iron' || value === 'steel' || value === 'mithril';
+  return value === 'bronze' || value === 'iron' || value === 'steel' || value === 'mithril' || value === 'titanium';
 }
 
 function isBowKind(value: unknown): value is BowKind {
@@ -34,7 +35,7 @@ function isBowKind(value: unknown): value is BowKind {
 }
 
 function isShieldTier(value: unknown): value is ShieldTier {
-  return value === 'bronze' || value === 'iron' || value === 'steel' || value === 'mithril';
+  return value === 'bronze' || value === 'iron' || value === 'steel' || value === 'mithril' || value === 'titanium';
 }
 
 export function sanitizeUpgrades(raw: unknown): Upgrades {
@@ -69,7 +70,24 @@ export function sanitizeUpgrades(raw: unknown): Upgrades {
   const ownedShield = SHIELD_ORDER.filter((tier) => shieldSet.has(tier));
   const trophies = {} as Record<BossId, boolean>;
   for (const id of BOSS_IDS) trophies[id] = Boolean(trophiesRaw[id]);
-  return { sword, hatchet, pickaxe, bow, shield, owned, ownedBow, ownedShield, trophies };
+  const bossKillsRaw = (value.bossKills && typeof value.bossKills === 'object' ? value.bossKills : {}) as Record<string, unknown>;
+  const bossKills = {} as Record<BossId, number>;
+  for (const id of BOSS_IDS) bossKills[id] = finiteInt(bossKillsRaw[id], 0, 999999);
+  const claimsRaw = (value.bountyClaims && typeof value.bountyClaims === 'object' ? value.bountyClaims : {}) as Record<string, unknown>;
+  const bountyClaims: Record<string, number> = {};
+  for (const def of BOUNTIES) bountyClaims[def.id] = finiteInt(claimsRaw[def.id], 0, 999999);
+  const awakenRaw = (value.awaken && typeof value.awaken === 'object' ? value.awaken : {}) as Record<string, unknown>;
+  const awaken = { sword: 0, bow: 0, shield: 0, hatchet: 0, pickaxe: 0 } as Record<AwakenSlot, number>;
+  for (const slot of AWAKEN_SLOTS) awaken[slot] = finiteInt(awakenRaw[slot], 0, MAX_AWAKEN_LEVEL);
+  const titles = Array.isArray(value.titles)
+    ? value.titles.filter((entry): entry is string => typeof entry === 'string').slice(0, 40)
+    : [];
+  return {
+    sword, hatchet, pickaxe, bow, shield, owned, ownedBow, ownedShield, trophies,
+    renownMarks: finiteInt(value.renownMarks, 0, 999999),
+    awakenCrystals: finiteInt(value.awakenCrystals, 0, 9999),
+    bossKills, bountyClaims, titles, awaken,
+  };
 }
 
 export function sanitizeCounters(raw: unknown): PartyCounters {
@@ -121,6 +139,7 @@ export function sanitizeBossNetState(raw: unknown): BossNetState | null {
     attackSpread: Math.max(0, finite(bossRaw.attackSpread)),
     attackCount: Math.max(1, finiteInt(bossRaw.attackCount, 1)),
     attackParryable: Boolean(bossRaw.attackParryable),
+    attackProjectile: Boolean(bossRaw.attackProjectile),
     attackStep: finiteInt(bossRaw.attackStep),
     castT: Math.max(0, finite(bossRaw.castT)),
     castWindup: Math.max(0.1, finite(bossRaw.castWindup, 0.5)),
@@ -137,6 +156,7 @@ export function sanitizeBossNetState(raw: unknown): BossNetState | null {
     hitCount: Math.max(1, finiteInt(bossRaw.hitCount, 1)),
     hitDamage: Math.max(0, finite(bossRaw.hitDamage)),
     hitParryable: Boolean(bossRaw.hitParryable),
+    hitProjectile: Boolean(bossRaw.hitProjectile),
     blinkSeq: finiteInt(bossRaw.blinkSeq),
   };
 }

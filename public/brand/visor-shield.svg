@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 144" fill="none" role="img" aria-label="Wayward Reach visor shield">
+  <defs>
+    <linearGradient id="vsFrame" x1="18" y1="8" x2="112" y2="138" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d9e0e6"/>
+      <stop offset=".24" stop-color="#9aa3ad"/>
+      <stop offset=".52" stop-color="#56606a"/>
+      <stop offset=".76" stop-color="#8a949e"/>
+      <stop offset="1" stop-color="#3b424b"/>
+    </linearGradient>
+    <linearGradient id="vsFace" x1="24" y1="28" x2="102" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#959da6"/>
+      <stop offset=".38" stop-color="#6c747e"/>
+      <stop offset=".62" stop-color="#454d57"/>
+      <stop offset="1" stop-color="#2b323a"/>
+    </linearGradient>
+    <linearGradient id="vsVisor" x1="34" y1="63" x2="94" y2="74" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#27c3ee"/>
+      <stop offset=".18" stop-color="#7eeeff"/>
+      <stop offset=".5" stop-color="#f2feff"/>
+      <stop offset=".82" stop-color="#7cecff"/>
+      <stop offset="1" stop-color="#1fb8e4"/>
+    </linearGradient>
+    <filter id="vsGlow" x="-40%" y="-120%" width="180%" height="340%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+  </defs>
+  <path d="M64 5.5 117.5 29.5V73c0 25-21.4 45.9-53.5 65.5C31.9 118.9 10.5 98 10.5 73V29.5L64 5.5Z" fill="url(#vsFrame)" stroke="#2c333b" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M64 8.8 114.2 31.1v41.7c0 22.9-19.2 42.8-50.2 61.8" fill="none" stroke="#eef3f7" stroke-opacity=".48" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M64 8.8 13.8 31.1v41.7c0 15.9 9.1 29.9 22.9 42.1" fill="none" stroke="#f5f8fa" stroke-opacity=".36" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M64 21.5 106 40.2v32.4c0 19.4-16.6 37.1-42 52.3-25.4-15.2-42-32.9-42-52.3V40.2L64 21.5Z" fill="url(#vsFace)" stroke="#1b2128" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M64 21.5 106 40.2v32.4c0 19.4-16.6 37.1-42 52.3V21.5Z" fill="#0a1016" opacity=".29"/>
+  <path d="M64 24.5 103.2 41.7v30.9c0 17.6-14.8 34-39.2 48.5V24.5Z" fill="none" stroke="#d5dde4" stroke-opacity=".12" stroke-width="1"/>
+  <path d="M64 22v37M64 82v43" stroke="#b7c1ca" stroke-opacity=".25" stroke-width="1.1"/>
+  <path d="M52.5 26v10L64 45.5 75.5 36V26" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+  <path d="M43 29.8v18.4l8.6 6.6M85 29.8v18.4l-8.6 6.6" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+  <path d="M53.5 26.4v9.2L64 44l10.5-8.4v-9.2" stroke="#c2cbd3" stroke-opacity=".24" stroke-width=".8"/>
+  <path d="M33.4 77.5v8.7l8.8 6.6v8.3l8.6 6.1M44.6 82.8v8.6l6.4 4.5" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+  <path d="M94.6 77.5v8.7l-8.8 6.6v8.3l-8.6 6.1M83.4 82.8v8.6l-6.4 4.5" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+  <path d="M52.5 82.3v11.4L64 101.9l11.5-8.2V82.3" stroke="#161c23" stroke-width="1.7" stroke-linejoin="round"/>
+  <path d="M83.4 49.5l4.3-3.9v-4.7l3.3-3.3h2.2" stroke="#66e9ff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="94.4" cy="37.6" r="1.25" fill="#b9f7ff"/>
+  <path d="M30 56.5 64 63.5l34-7 3.2 14.8L64 82.6 26.8 71.3 30 56.5Z" fill="#091217" stroke="#171f27" stroke-width="2" stroke-linejoin="round"/>
+  <path class="visor-glow" d="M35 62.2 64 68.6l29-6.4-1.8 7.2L64 78.4l-27.2-9-1.8-7.2Z" fill="#3cd8ff" filter="url(#vsGlow)" opacity=".85"/>
+  <path d="M35 61.6 64 68l29-6.4-1.8 7.3L64 78.3l-27.2-9L35 61.6Z" fill="url(#vsVisor)" stroke="#d9fbff" stroke-width=".7" stroke-linejoin="round"/>
+  <path class="visor-core" d="M39.5 64.8 64 69.9l24.5-5.1v3.7L64 75.7l-24.5-7.1v-3.8Z" fill="#f6feff" opacity=".78"/>
+</svg>

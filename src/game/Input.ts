@@ -27,6 +27,8 @@ export class InputManager {
   onInteractPressed?: () => void;
   onRationPressed?: () => void;
   onBlockPressed?: () => void;
+  /** Touch DODGE button: runs immediately inside the pointerdown handler. */
+  onDodgePressed?: () => void;
   /** View / Select button on a standard gamepad (button 8). */
   onViewPressed?: () => void;
   /** B / Circle button on a standard gamepad (button 1). */
@@ -44,9 +46,16 @@ export class InputManager {
   private padLook = { x: 0, y: 0 };
   private attackQueued = false;
   private interactQueued = false;
+  private fishKeyQueued = false;
+  /** Latest desktop mouse position in client pixels, used for water hover/cursor checks. */
+  private pointerX = 0;
+  private pointerY = 0;
+  private pointerActive = false;
   private rationQueued = false;
   private homeQueued = false;
   private blockPressed = false;
+  private dodgeQueued = false;
+  private rightClickAt = 0;
   private blockKeyHeld = false;
   private blockMouseHeld = false;
   private blockPadHeld = false;
@@ -65,6 +74,8 @@ export class InputManager {
   private prevPadMenu = false;
   private tapQueued: { x: number; y: number } | null = null;
   private touchTap: { id: number; x: number; y: number; moved: boolean } | null = null;
+  private readonly touchPointers = new Map<number, { x: number; y: number }>();
+  private pinchDistance = 0;
 
   private dragId: number | null = null;
   private lastX = 0;
@@ -72,7 +83,7 @@ export class InputManager {
   private dragMoved = 0;
   private dragButton = -1;
   private dragPointerType = '';
-  private dragMode: 'none' | 'click' | 'orbit' = 'none';
+  private dragMode: 'none' | 'click' | 'pending' | 'orbit' = 'none';
 
   constructor(private canvas: HTMLCanvasElement) {
     const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
@@ -90,6 +101,7 @@ export class InputManager {
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerUp);
+    canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
   }
@@ -119,13 +131,24 @@ export class InputManager {
       this.setMode('keyboard');
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') {
-      if (!event.repeat && !this.blockKeyHeld) this.blockPressed = true;
-      this.blockKeyHeld = true;
+      // Shift is dedicated to Sprint (1.45x while Stamina > 0).
+      this.keys.add(code);
       this.setMode('keyboard');
       return;
     }
     if (event.repeat) return;
-    if (code === 'Space' || code === 'KeyJ') {
+    if (code === 'KeyE') {
+      // E is a second fishing key; it still orbits the camera when not fishing.
+      this.fishKeyQueued = true;
+    }
+    if (code === 'KeyC' || code === 'Space' || code === 'ControlLeft' || code === 'ControlRight') {
+      // C / Space (plus Ctrl) roll; Left-click and J attack.
+      event.preventDefault();
+      this.dodgeQueued = true;
+      this.setMode('keyboard');
+      return;
+    }
+    if (code === 'KeyJ') {
       this.attackQueued = true;
       this.setMode('keyboard');
     } else if (code === 'KeyF') {
@@ -142,10 +165,13 @@ export class InputManager {
 
   private onKeyUp = (event: KeyboardEvent): void => {
     this.keys.delete(event.code);
-    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') this.blockKeyHeld = false;
   };
 
   private onWindowPointerUp = (event: PointerEvent): void => {
+    if (event.pointerType !== 'mouse') {
+      this.touchPointers.delete(event.pointerId);
+      if (this.touchPointers.size < 2) this.pinchDistance = 0;
+    }
     if (event.button === 2) this.blockMouseHeld = false;
   };
 
@@ -157,12 +183,22 @@ export class InputManager {
     // blur must not cancel a joystick or Block finger that is still down.
     this.blockKeyHeld = false;
     this.blockMouseHeld = false;
+    this.dodgeQueued = false;
+    this.rightClickAt = 0;
+    this.touchPointers.clear();
+    this.pinchDistance = 0;
     this.dragId = null;
     this.dragMode = 'none';
     this.orbitDX = 0;
     this.orbitDY = 0;
+    this.fishKeyQueued = false;
+    this.pointerActive = false;
     this.touchTap = null;
     this.tapQueued = null;
+  };
+
+  private onPointerLeave = (): void => {
+    this.pointerActive = false;
   };
 
   private onGamepadConnected = (): void => {
@@ -181,30 +217,55 @@ export class InputManager {
   };
 
   private onPointerDown = (event: PointerEvent): void => {
-    if (this.dragId !== null) return;
+    if (event.pointerType === 'mouse') {
+      this.pointerX = event.clientX;
+      this.pointerY = event.clientY;
+      this.pointerActive = true;
+    }
     if (event.pointerType !== 'mouse') {
+      this.touchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.touchPointers.size >= 2) {
+        // Two open-canvas fingers pinch-zoom the camera; orbit pauses.
+        const pts = [...this.touchPointers.values()];
+        this.pinchDistance = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this.dragId = null;
+        this.dragMode = 'none';
+        this.touchTap = null;
+        event.preventDefault();
+        return;
+      }
       this.touchTap = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     }
+    if (this.dragId !== null) return;
     if (event.pointerType === 'mouse') {
       if (event.button === 0) {
         this.dragMode = 'click';
       } else if (event.button === 2) {
-        // Right-click is the Block / Parry action.
-        if (!this.blockMouseHeld) this.blockPressed = true;
+        // Right-click quick click = Block / Parry; quick double-tap dodges;
+        // dragging right-click orbits the camera instead.
+        if (!this.blockMouseHeld) {
+          const now = performance.now();
+          if (now - this.rightClickAt <= 320) {
+            this.dodgeQueued = true;
+            this.rightClickAt = 0;
+          } else {
+            this.blockPressed = true;
+            this.rightClickAt = now;
+          }
+        }
         this.blockMouseHeld = true;
+        this.dragMode = 'pending';
         event.preventDefault();
         this.setMode('keyboard');
-        return;
       } else if (event.button === 1) {
-        this.dragMode = 'orbit';
+        this.dragMode = 'pending';
         event.preventDefault();
         this.setMode('keyboard');
       } else {
         return;
       }
     } else {
-      // Touch and pen orbit the camera only when the drag starts on the right half.
-      if (event.clientX < window.innerWidth * 0.5) return;
+      // Any open-canvas touch drags the camera (joystick lives on its own DOM node).
       this.dragMode = 'orbit';
       event.preventDefault();
       this.setMode('touch');
@@ -223,6 +284,22 @@ export class InputManager {
   };
 
   private onPointerMove = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse') {
+      this.pointerX = event.clientX;
+      this.pointerY = event.clientY;
+      this.pointerActive = true;
+    }
+    if (event.pointerType !== 'mouse' && this.touchPointers.has(event.pointerId)) {
+      this.touchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.touchPointers.size >= 2) {
+        const pts = [...this.touchPointers.values()];
+        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (this.pinchDistance > 0) this.zoomDelta += clamp((this.pinchDistance - d) * 2.4, -45, 45);
+        this.pinchDistance = d;
+        if (this.touchTap) this.touchTap.moved = true;
+        return;
+      }
+    }
     if (this.touchTap && this.touchTap.id === event.pointerId && !this.touchTap.moved) {
       if (Math.hypot(event.clientX - this.touchTap.x, event.clientY - this.touchTap.y) > 9) this.touchTap.moved = true;
     }
@@ -232,14 +309,34 @@ export class InputManager {
     this.lastX = event.clientX;
     this.lastY = event.clientY;
     this.dragMoved += Math.abs(dx) + Math.abs(dy);
+    if (this.dragMode === 'click' && this.dragMoved > 7) {
+      // Left-click drag on open ground becomes a camera orbit.
+      this.dragMode = 'orbit';
+    }
+    if (this.dragMode === 'pending') {
+      // Right/Middle-click only starts camera orbit after 6px of deliberate drag.
+      // A steady held Right-Click keeps the Block stance without camera jitter.
+      if (this.dragMoved >= 6) {
+        this.dragMode = 'orbit';
+        if (this.dragButton === 2) {
+          this.blockMouseHeld = false;
+          this.blockPressed = false;
+        }
+      } else {
+        return;
+      }
+    }
     if (this.dragMode === 'orbit') {
       this.orbitDX += dx;
-      // Mouse drags also tilt the camera; touch drags orbit horizontally only.
-      if (this.dragPointerType === 'mouse') this.orbitDY += dy;
+      this.orbitDY += dy;
     }
   };
 
   private onPointerUp = (event: PointerEvent): void => {
+    if (event.pointerType !== 'mouse') {
+      this.touchPointers.delete(event.pointerId);
+      if (this.touchPointers.size < 2) this.pinchDistance = 0;
+    }
     if (event.pointerType !== 'mouse' && this.touchTap && this.touchTap.id === event.pointerId) {
       const tap = this.touchTap;
       this.touchTap = null;
@@ -352,7 +449,12 @@ export class InputManager {
     const viewDown = !!pad.buttons[8]?.pressed || (pad.buttons[8]?.value ?? 0) > 0.5;
     const backDown = !!pad.buttons[1]?.pressed || (pad.buttons[1]?.value ?? 0) > 0.5;
     if (viewDown && !this.prevPadView) this.onViewPressed?.();
-    if (backDown && !this.prevPadBack) this.onBackPressed?.();
+    if (backDown && !this.prevPadBack) {
+      // Xbox B / PlayStation Circle: dodge in gameplay, close overlays in menus.
+      this.dodgeQueued = true;
+      this.onBackPressed?.();
+      this.setMode('gamepad');
+    }
     this.prevPadView = viewDown;
     this.prevPadBack = backDown;
 
@@ -459,13 +561,34 @@ export class InputManager {
     }
   }
 
+  /** Touch DODGE button: immediate hook so rapid taps never wait for a frame. */
+  triggerDodge(): void {
+    this.setMode('touch');
+    if (this.onDodgePressed) {
+      this.onDodgePressed();
+      return;
+    }
+    this.dodgeQueued = true;
+  }
+
+  consumeDodge(): boolean {
+    const value = this.dodgeQueued;
+    this.dodgeQueued = false;
+    return value;
+  }
+
   triggerHome(): void {
     this.homeQueued = true;
     this.setMode('touch');
   }
 
   isBlockHeld(): boolean {
-    return this.blockKeyHeld || this.blockMouseHeld || this.blockPadHeld || this.blockTouchHeld;
+    return this.blockMouseHeld || this.blockPadHeld || this.blockTouchHeld;
+  }
+
+  /** Shift is dedicated to Sprint; movement applies the 1.45x bonus while Stamina > 0. */
+  isSprintHeld(): boolean {
+    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
   consumeBlockPress(): boolean {
@@ -490,6 +613,17 @@ export class InputManager {
     const value = this.interactQueued;
     this.interactQueued = false;
     return value;
+  }
+
+  consumeFishKey(): boolean {
+    const value = this.fishKeyQueued;
+    this.fishKeyQueued = false;
+    return value;
+  }
+
+  /** Latest mouse position in client pixels (null when the mouse is not over the game). */
+  getPointerScreen(): { x: number; y: number; active: boolean } {
+    return { x: this.pointerX, y: this.pointerY, active: this.pointerActive };
   }
 
   consumeTap(): { x: number; y: number } | null {
@@ -527,10 +661,15 @@ export class InputManager {
     // their own state only when the owning finger ends or a modal opens.
     this.attackQueued = false;
     this.interactQueued = false;
+    this.fishKeyQueued = false;
     this.rationQueued = false;
     this.homeQueued = false;
+    this.dodgeQueued = false;
+    this.rightClickAt = 0;
     this.tapQueued = null;
     this.touchTap = null;
+    this.touchPointers.clear();
+    this.pinchDistance = 0;
     this.prevPadChat = false;
     this.blockPressed = false;
     this.blockMouseHeld = false;

@@ -8,7 +8,7 @@ interface BubbleEntry {
 const CHAT_BUBBLE_MS = 4000;
 const bubbles = new Map<string, BubbleEntry>();
 
-export function showChatBubble(id: string, text: string): void {
+export function showChatBubble(id: string, text: string, persistent = false): void {
   let entry = bubbles.get(id);
   if (!entry) {
     const el = document.createElement('div');
@@ -24,7 +24,7 @@ export function showChatBubble(id: string, text: string): void {
   void entry.el.offsetWidth;
   entry.el.style.animation = '';
   window.clearTimeout(entry.timer);
-  entry.timer = window.setTimeout(() => removeChatBubble(id), CHAT_BUBBLE_MS + 120);
+  entry.timer = persistent ? 0 : window.setTimeout(() => removeChatBubble(id), CHAT_BUBBLE_MS + 120);
 }
 
 export function updateChatBubbleAnchor(id: string, x: number, y: number, visible: boolean): void {

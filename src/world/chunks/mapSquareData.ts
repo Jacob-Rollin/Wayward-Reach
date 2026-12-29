@@ -53,6 +53,7 @@ export const ZONE_MAP_COLORS: Record<ZoneId, string> = {
   fen: '#4d7368',
   summit: '#5e423a',
   wilderness: '#6e2f38',
+  robot: '#2d3c4a',
 };
 
 function segmentTouchesSquare(

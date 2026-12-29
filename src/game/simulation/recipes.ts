@@ -17,7 +17,10 @@ export type RecipeStation =
   | 'fletching'
   | 'campfire'
   | 'alchemy'
-  | 'bank';
+  | 'bank'
+  | 'mastery'
+  | 'tech'
+  | 'cyber';
 
 export interface StationRecipe {
   id: string;
@@ -36,7 +39,7 @@ export interface StationRecipe {
 }
 
 const ANVIL_TIER_DATA: Array<{
-  id: 'bronze' | 'iron' | 'steel' | 'mithril';
+  id: 'bronze' | 'iron' | 'steel' | 'mithril' | 'titanium';
   label: string;
   level: number;
   bar: InventoryKey;
@@ -47,11 +50,12 @@ const ANVIL_TIER_DATA: Array<{
   { id: 'iron', label: 'Iron', level: 5, bar: 'ironBar', log: 'oak', xp: 36 },
   { id: 'steel', label: 'Steel', level: 12, bar: 'steelBar', log: 'willow', xp: 60 },
   { id: 'mithril', label: 'Mithril', level: 20, bar: 'mithrilBar', log: 'yew', xp: 95 },
+  { id: 'titanium', label: 'Titanium', level: 30, bar: 'titaniumBar', log: 'magic', xp: 140 },
 ];
 
 const ANVIL_RECIPES: StationRecipe[] = ANVIL_TIER_DATA.flatMap((tier, index) => {
   const rank = index + 1;
-  const dmg = [5, 9, 14, 20][index];
+  const dmg = [5, 9, 14, 20, 28][index];
   const levelReq = { skill: 'crafting' as SkillName, level: tier.level };
   const piece = (
     id: string,
@@ -125,6 +129,17 @@ const FURNACE_RECIPES: StationRecipe[] = [
     actionLabel: 'Smelt',
   },
   {
+    id: 'smelt_titanium',
+    station: 'furnace',
+    name: 'Titanium Bar',
+    description: 'Smelt 2 Titanium Ore with 1 Smithing Flux into a Titanium Bar.',
+    cost: { titanium: 2, flux: 1 },
+    gain: { titaniumBar: 1 },
+    xp: 85,
+    levelReq: { skill: 'crafting', level: 22 },
+    actionLabel: 'Smelt',
+  },
+  {
     id: 'smelt_runite',
     station: 'furnace',
     name: 'Runite Bar',
@@ -133,6 +148,77 @@ const FURNACE_RECIPES: StationRecipe[] = [
     gain: { runiteBar: 1 },
     xp: 80,
     actionLabel: 'Smelt',
+  },
+];
+
+// Hybrid cross-world crafting plus the Iron Lattice quest recipes. These show
+// at every Anvil and at the Robot World Cyber-Forge.
+const HYBRID_RECIPES: StationRecipe[] = [
+  {
+    id: 'resonance_capacitor',
+    station: 'anvil',
+    name: 'Resonance Capacitor',
+    description: "Quest craft at Thrain's Dwarven Forge Hall: combine 3 Mithril Bars with the Storm Core (Stone Golem Core).",
+    cost: { mithrilBar: 3, stoneGolemCore: 1 },
+    gain: { resonanceCapacitor: 1 },
+    xp: 120,
+    levelReq: { skill: 'crafting', level: 20 },
+    actionLabel: 'Craft',
+  },
+  {
+    id: 'rift_beacon',
+    station: 'anvil',
+    name: 'Rift Beacon',
+    description: 'Quest craft: combine the Cracked Aether Lens, Resonance Capacitor and Primary Ignition Matrix at any Smithing Anvil. Place it on the Stone Ruins Pedestal.',
+    cost: { crackedAetherLens: 1, resonanceCapacitor: 1, primaryIgnitionMatrix: 1 },
+    gain: { riftBeacon: 1 },
+    xp: 150,
+    levelReq: { skill: 'crafting', level: 1 },
+    actionLabel: 'Craft',
+  },
+  {
+    id: 'hybrid_plasma_blade',
+    station: 'anvil',
+    name: 'Aether Plasma Blade',
+    description: 'Hybrid weapon unlocked by Sub-Level Blackout: Attack 34. Needs 2 Titanium Bars, 1 Overcharged Capacitor and 1 Aether Crystal.',
+    cost: { titaniumBar: 2, overchargedCapacitor: 1, aetherCrystal: 1 },
+    gain: { plasmaBlade: 1 },
+    xp: 220,
+    levelReq: { skill: 'crafting', level: 25 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'hybrid_deflector_shield',
+    station: 'anvil',
+    name: 'Deflector Shield',
+    description: 'Hybrid shield unlocked by Sub-Level Blackout: Defense 12. A Perfect Parry reflects ranged projectiles back at the attacker. Needs 2 Titanium Bars, 2 Aether Crystals and 2 Copper Coils.',
+    cost: { titaniumBar: 2, aetherCrystal: 2, copperCoil: 2 },
+    gain: { deflectorShield: 1 },
+    xp: 220,
+    levelReq: { skill: 'crafting', level: 26 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'hybrid_thruster_boots',
+    station: 'anvil',
+    name: 'Thruster Dash Boots',
+    description: 'Hybrid boots: Defense 5 and +25% movement speed. Needs 1 Titanium Bar, 1 Overcharged Capacitor and 2 Copper Coils.',
+    cost: { titaniumBar: 1, overchargedCapacitor: 1, copperCoil: 2 },
+    gain: { thrusterBoots: 1 },
+    xp: 200,
+    levelReq: { skill: 'crafting', level: 24 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'hybrid_harvester_drone',
+    station: 'anvil',
+    name: 'Auto-Harvester Companion Drone',
+    description: 'Hybrid companion cape: Defense 2 and auto-harvests a nearby node every 12 seconds. Needs 1 Overclocked Core, 2 Titanium Bars, 2 Copper Coils and 4 Scrap.',
+    cost: { overclockedCore: 1, titaniumBar: 2, copperCoil: 2, scrap: 4 },
+    gain: { harvesterDrone: 1 },
+    xp: 260,
+    levelReq: { skill: 'crafting', level: 30 },
+    actionLabel: 'Forge',
   },
 ];
 
@@ -221,6 +307,16 @@ const HEARTH_RECIPES: StationRecipe[] = [
     actionLabel: 'Roast',
   },
   {
+    id: 'cook_swordfish',
+    station: 'hearth',
+    name: 'Cooked Swordfish',
+    description: 'Heals 175 HP. The Stone Cooking Range sears swordfish steaks for a huge heal.',
+    cost: { swordfish: 1 },
+    gain: { cookedSwordfish: 1 },
+    xp: 60,
+    actionLabel: 'Roast',
+  },
+  {
     id: 'cook_fish',
     station: 'hearth',
     name: 'Cooked Fish',
@@ -274,6 +370,16 @@ const CAMPFIRE_RECIPES: StationRecipe[] = [
     actionLabel: 'Cook',
   },
   {
+    id: 'camp_swordfish',
+    station: 'campfire',
+    name: 'Cooked Swordfish',
+    description: 'Heals 175 HP. Cook 1 Raw Swordfish over any campfire.',
+    cost: { swordfish: 1 },
+    gain: { cookedSwordfish: 1 },
+    xp: 52,
+    actionLabel: 'Cook',
+  },
+  {
     id: 'cook_lobster',
     station: 'campfire',
     name: 'Cooked Lobster',
@@ -291,6 +397,16 @@ const CAMPFIRE_RECIPES: StationRecipe[] = [
     cost: { rawBeef: 1 },
     gain: { cookedBeef: 1 },
     xp: 20,
+    actionLabel: 'Cook',
+  },
+  {
+    id: 'cook_venison',
+    station: 'campfire',
+    name: 'Cooked Venison',
+    description: 'Heals 22 HP. Cook 1 Raw Venison (Raw Meat) over any campfire or cooking range.',
+    cost: { rawMeat: 1 },
+    gain: { cookedVenison: 1 },
+    xp: 12,
     actionLabel: 'Cook',
   },
   {
@@ -622,6 +738,48 @@ const FLETCHING_RECIPES: StationRecipe[] = [
     actionLabel: 'Fletch',
   },
   {
+    id: 'spin_ball_of_wool',
+    station: 'fletching',
+    name: 'Ball of Wool',
+    description: 'Spin Raw Wool from Sunvale Sheep into a Ball of Wool at the Spinning Wheel or Fletching Bench.',
+    cost: { rawWool: 1 },
+    gain: { ballOfWool: 1 },
+    xp: 8,
+    actionLabel: 'Spin',
+  },
+  {
+    id: 'craft_bowstring',
+    station: 'fletching',
+    name: 'Bowstring',
+    description: 'Spin a Ball of Wool into a sturdy Bowstring at the Spinning Wheel or Fletching Bench.',
+    cost: { ballOfWool: 1 },
+    gain: { bowstring: 1 },
+    xp: 10,
+    actionLabel: 'Spin',
+  },
+  {
+    id: 'craft_ranger_cloak',
+    station: 'fletching',
+    name: 'Ranger Cloak',
+    description: 'Stitch a Ranger Cloak from Wool, Cowhide and a Bowstring. Requires Crafting Lv 5.',
+    cost: { ballOfWool: 2, cowhide: 1, bowstring: 1 },
+    gain: { rangerCloak: 1 },
+    xp: 36,
+    levelReq: { skill: 'crafting', level: 5 },
+    actionLabel: 'Craft',
+  },
+  {
+    id: 'craft_padded_lining',
+    station: 'fletching',
+    name: 'Padded Armor Lining',
+    description: 'Quilt a Padded Armor Lining from Wool and Cowhide for +Defense. Requires Crafting Lv 4.',
+    cost: { ballOfWool: 2, cowhide: 1 },
+    gain: { paddedLining: 1 },
+    xp: 30,
+    levelReq: { skill: 'crafting', level: 4 },
+    actionLabel: 'Craft',
+  },
+  {
     id: 'fletch_arrows',
     station: 'fletching',
     name: 'Arrows ×15',
@@ -701,6 +859,250 @@ const QUARTERMASTER_RECIPES: StationRecipe[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// Alchemy & Advanced Cooking expansion: foraging ingredients, combat buffs,
+// multi-ingredient meals, signature boss crafts and endgame hybrid gear.
+// ---------------------------------------------------------------------------
+const ALCHEMY_EXTRAS: StationRecipe[] = [
+  {
+    id: 'brew_vitality',
+    station: 'alchemy',
+    name: 'Vitality Potion',
+    description: 'Lv 1 Alchemy: Sunleaf + Vial of Water. Instant +35 HP heal with fast consumption.',
+    cost: { sunleaf: 1, vialOfWater: 1 },
+    gain: { vitalityPotion: 1 },
+    xp: 25,
+    levelReq: { skill: 'crafting', level: 1 },
+    actionLabel: 'Brew',
+  },
+  {
+    id: 'brew_ironskin',
+    station: 'alchemy',
+    name: 'Ironskin Potion',
+    description: 'Lv 10 Alchemy: Ironbark Moss + Vial of Water. +20% Defense for 90 seconds.',
+    cost: { ironbarkMoss: 1, vialOfWater: 1 },
+    gain: { ironskinPotion: 1 },
+    xp: 55,
+    levelReq: { skill: 'crafting', level: 10 },
+    actionLabel: 'Brew',
+  },
+  {
+    id: 'brew_regeneration',
+    station: 'alchemy',
+    name: 'Regeneration Draught',
+    description: 'Lv 18 Alchemy: Glowberry + Sunleaf. Regenerates +3 HP every 2 seconds for 120 seconds.',
+    cost: { glowberry: 1, sunleaf: 1 },
+    gain: { regenerationDraught: 1 },
+    xp: 80,
+    levelReq: { skill: 'crafting', level: 18 },
+    actionLabel: 'Brew',
+  },
+  {
+    id: 'brew_aether_surge',
+    station: 'alchemy',
+    name: 'Aether Surge Potion',
+    description: 'Lv 30 Alchemy: Aether Shard + Glowberry. +20% Attack/Ranged damage and +25% faster Stamina/Dodge recovery for 120 seconds.',
+    cost: { aetherShard: 2, glowberry: 1 },
+    gain: { aetherSurgePotion: 1 },
+    xp: 130,
+    levelReq: { skill: 'crafting', level: 30 },
+    actionLabel: 'Brew',
+  },
+  {
+    id: 'brew_stoneskin',
+    station: 'alchemy',
+    name: 'Stoneskin Elixir',
+    description: 'Crushed Shell Powder + Vial of Water. +25% Defense for 90 seconds.',
+    cost: { crushedShellPowder: 2, vialOfWater: 1 },
+    gain: { stoneskinElixir: 1 },
+    xp: 50,
+    levelReq: { skill: 'crafting', level: 8 },
+    actionLabel: 'Brew',
+  },
+  {
+    id: 'brew_lich_leech',
+    station: 'alchemy',
+    name: "Lich's Leech Elixir",
+    description: "Swamp Lich craft: Necrotic Phylactery + Glowberries + Vial of Water. +4 HP lifesteal per hit for 90 seconds.",
+    cost: { necroticPhylactery: 1, glowberry: 2, vialOfWater: 1 },
+    gain: { lichLeechElixir: 1 },
+    xp: 120,
+    levelReq: { skill: 'crafting', level: 24 },
+    actionLabel: 'Brew',
+  },
+];
+
+const COOKING_EXTRAS: StationRecipe[] = [
+  {
+    id: 'cook_berry_pie',
+    station: 'hearth',
+    name: 'Berry Pie',
+    description: 'Lv 8 Cooking: Wheat Flour + Redberries + Vial of Water. Heals +22 HP as 2 bites of 11 HP.',
+    cost: { wheatFlour: 1, redberries: 2, vialOfWater: 1 },
+    gain: { berryPie: 1 },
+    xp: 40,
+    levelReq: { skill: 'crafting', level: 8 },
+    actionLabel: 'Cook',
+  },
+  {
+    id: 'cook_herb_fish_stew',
+    station: 'hearth',
+    name: 'Herb Fish Stew',
+    description: 'Lv 16 Cooking: Cooked Trout + Sunleaf + Wheat Flour. Heals +32 HP and +15% faster Stamina regen for 60 seconds.',
+    cost: { cookedTrout: 1, sunleaf: 1, wheatFlour: 1 },
+    gain: { herbFishStew: 1 },
+    xp: 70,
+    levelReq: { skill: 'crafting', level: 16 },
+    actionLabel: 'Cook',
+  },
+  {
+    id: 'cook_spiced_roast',
+    station: 'hearth',
+    name: "Spiced Hunter's Roast",
+    description: 'Lv 28 Cooking: Raw Meat + Firepepper + Sugar. Heals +45 HP burst food.',
+    cost: { rawMeat: 1, firepepper: 1, sugar: 1 },
+    gain: { spicedHuntersRoast: 1 },
+    xp: 110,
+    levelReq: { skill: 'crafting', level: 28 },
+    actionLabel: 'Cook',
+  },
+];
+
+const SIGNATURE_EXTRAS: StationRecipe[] = [
+  {
+    id: 'craft_reinforced_bowstrings',
+    station: 'fletching',
+    name: 'Reinforced Bowstrings',
+    description: 'Giant Spider craft: 3 Thick Spider Silk. Carry for +20% bow range and arrow velocity.',
+    cost: { thickSpiderSilk: 3 },
+    gain: { reinforcedBowstrings: 1 },
+    xp: 45,
+    levelReq: { skill: 'crafting', level: 8 },
+    actionLabel: 'Craft',
+  },
+  {
+    id: 'craft_entwood_longbow',
+    station: 'fletching',
+    name: 'Entwood Longbow',
+    description: 'Moss Giant craft: Living Heartwood + 3 Yew Logs. Higher ranged damage (27) with a slight slow on hit.',
+    cost: { livingHeartwood: 1, yew: 3 },
+    gain: { entwoodLongbow: 1 },
+    xp: 180,
+    levelReq: { skill: 'crafting', level: 20 },
+    actionLabel: 'Fletch',
+  },
+  {
+    id: 'forge_serrated_cleaver',
+    station: 'anvil',
+    name: 'Serrated Cleaver',
+    description: "Goblin Warlord craft: Warlord's Whetstone + 3 Mithril Bars. Attack 24, faster attack speed and +25% Perfect Parry counter-damage.",
+    cost: { warlordsWhetstone: 1, mithrilBar: 3 },
+    gain: { serratedCleaver: 1 },
+    xp: 180,
+    levelReq: { skill: 'crafting', level: 20 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_bulwark_shield',
+    station: 'anvil',
+    name: 'Bulwark Tower Shield',
+    description: 'Stone Golem craft: Runic Geode + 3 Mithril Bars. Stronger block mitigation and a wider 0.28s Perfect Parry window.',
+    cost: { runicGeode: 1, mithrilBar: 3 },
+    gain: { bulwarkTowerShield: 1 },
+    xp: 190,
+    levelReq: { skill: 'crafting', level: 22 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_dragonscale_plate',
+    station: 'anvil',
+    name: 'Dragonscale Plate Armor',
+    description: 'Ember Dragon craft: Dragonfire Scale + 3 Runite Bars. High defense (24) with fire resistance.',
+    cost: { dragonfireScale: 1, runiteBar: 3 },
+    gain: { dragonscalePlate: 1 },
+    xp: 240,
+    levelReq: { skill: 'crafting', level: 30 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_aether_runite_blade',
+    station: 'anvil',
+    name: 'Aether-Runite Blade',
+    description: 'Endgame hybrid: Chaos Titan Void Sigil + Arc Warden Gyro-Stabilizer + 2 Runite Bars. Attack 42.',
+    cost: { voidSigil: 1, gyroStabilizer: 1, runiteBar: 2 },
+    gain: { aetherRuniteSword: 1 },
+    xp: 320,
+    levelReq: { skill: 'crafting', level: 32 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_aether_runite_cuirass',
+    station: 'anvil',
+    name: 'Aether-Runite Cuirass',
+    description: 'Endgame hybrid: Chaos Titan Void Sigil + Overlord Prime Singularity Core + 3 Runite Bars. Defense 26 and fire resistance.',
+    cost: { voidSigil: 1, singularityCore: 1, runiteBar: 3 },
+    gain: { aetherRunitePlatebody: 1 },
+    xp: 340,
+    levelReq: { skill: 'crafting', level: 34 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_aether_runite_greaves',
+    station: 'anvil',
+    name: 'Aether-Runite Greaves',
+    description: 'Endgame hybrid: Arc Warden Gyro-Stabilizer + 2 Runite Bars. Defense 16 and +25% movement speed.',
+    cost: { gyroStabilizer: 1, runiteBar: 2 },
+    gain: { aetherRunitePlatelegs: 1 },
+    xp: 300,
+    levelReq: { skill: 'crafting', level: 33 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_aether_runite_ward',
+    station: 'anvil',
+    name: 'Aether-Runite Ward',
+    description: 'Endgame hybrid: 2 Runic Geodes + Overlord Prime Singularity Core + 2 Runite Bars. Defense 18.',
+    cost: { runicGeode: 2, singularityCore: 1, runiteBar: 2 },
+    gain: { aetherRuniteShield: 1 },
+    xp: 320,
+    levelReq: { skill: 'crafting', level: 33 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'forge_gyro_thruster_boots',
+    station: 'cyber',
+    name: 'Thruster Dash Boots · Gyro Core',
+    description: 'Endgame hybrid: Arc Warden Gyro-Stabilizer + 2 Plasma Cells + 1 Runite Bar. Defense 5, +25% movement and cyan Jet-Dash.',
+    cost: { gyroStabilizer: 1, plasmaCells: 2, runiteBar: 1 },
+    gain: { thrusterBoots: 1 },
+    xp: 260,
+    levelReq: { skill: 'crafting', level: 28 },
+    actionLabel: 'Forge',
+  },
+  {
+    id: 'cyber_drone_plasma_upgrade',
+    station: 'cyber',
+    name: 'Auto-Harvester Drone · Plasma Upgrade',
+    description: 'Spend 2 Plasma Cells, 2 Circuit Boards and 2 Gears to build a Companion Drone.',
+    cost: { plasmaCells: 2, circuitBoard: 2, gear: 2 },
+    gain: { harvesterDrone: 1 },
+    xp: 140,
+    levelReq: { skill: 'crafting', level: 24 },
+    actionLabel: 'Craft',
+  },
+  {
+    id: 'cyber_deflector_plasma_upgrade',
+    station: 'cyber',
+    name: 'Deflector Shield · Plasma Upgrade',
+    description: 'Spend 2 Plasma Cells, 2 Aether Shards and 1 Titanium Bar to build a Deflector Shield.',
+    cost: { plasmaCells: 2, aetherShard: 2, titaniumBar: 1 },
+    gain: { deflectorShield: 1 },
+    xp: 140,
+    levelReq: { skill: 'crafting', level: 24 },
+    actionLabel: 'Craft',
+  },
+];
+
 export const STATION_RECIPES: StationRecipe[] = [
   ...ANVIL_RECIPES,
   ...FURNACE_RECIPES,
@@ -711,6 +1113,10 @@ export const STATION_RECIPES: StationRecipe[] = [
   ...FLETCHING_RECIPES,
   ...QUARTERMASTER_RECIPES,
   ...ALCHEMY_RECIPES,
+  ...ALCHEMY_EXTRAS,
+  ...COOKING_EXTRAS,
+  ...SIGNATURE_EXTRAS,
+  ...HYBRID_RECIPES,
 ];
 
 const RECIPE_BY_ID = new Map(STATION_RECIPES.map((recipe) => [recipe.id, recipe]));
@@ -720,17 +1126,20 @@ export function findRecipe(id: string): StationRecipe | null {
 }
 
 export function recipesForStation(station: RecipeStation): StationRecipe[] {
-  if (station === 'hearth') return [...HEARTH_RECIPES, ...CAMPFIRE_RECIPES];
+  if (station === 'hearth') return [...HEARTH_RECIPES, ...CAMPFIRE_RECIPES, ...COOKING_EXTRAS];
   if (station === 'furnace') return FURNACE_RECIPES;
-  if (station === 'anvil') return ANVIL_RECIPES;
+  if (station === 'alchemy') return [...ALCHEMY_RECIPES, ...ALCHEMY_EXTRAS];
+  if (station === 'anvil') return [...ANVIL_RECIPES, ...HYBRID_RECIPES, ...SIGNATURE_EXTRAS.filter((r) => r.station === 'anvil')];
+  if (station === 'cyber') return [...ANVIL_RECIPES, ...FURNACE_RECIPES, ...HYBRID_RECIPES, ...ALCHEMY_EXTRAS, ...SIGNATURE_EXTRAS.filter((r) => r.station === 'cyber')];
+  if (station === 'fletching') return [...FLETCHING_RECIPES, ...SIGNATURE_EXTRAS.filter((r) => r.station === 'fletching')];
   if (station === 'store') return STORE_RECIPES;
-  if (station === 'bank') return [];
+  if (station === 'bank' || station === 'mastery' || station === 'tech') return [];
   const list = STATION_RECIPES.filter((recipe) => recipe.station === station);
   return list;
 }
 
 export const STATION_COPY: Record<RecipeStation, { title: string; note: string; empty: string }> = {
-  anvil: { title: 'SMITHING ANVIL · FULL METAL SETS', note: 'Blacksmith Building · Bronze, Iron, Steel & Mithril', empty: '' },
+  anvil: { title: 'SMITHING ANVIL · FULL METAL SETS', note: 'Blacksmith & Dwarven Forge Hall · Titanium unlocks after Rust & Reboot', empty: '' },
   furnace: { title: 'SMELTING FURNACE · SMELT BARS', note: 'Blacksmith Building · ore to bars', empty: '' },
   hearth: { title: 'STONE COOKING RANGE · TAVERN FOOD', note: 'Village Tavern · heals more than campfires', empty: '' },
   alchemy: { title: 'ALCHEMY TABLE · POTIONS', note: 'Village Tavern · temporary buffs', empty: '' },
@@ -740,4 +1149,7 @@ export const STATION_COPY: Record<RecipeStation, { title: string; note: string; 
   quartermaster: { title: 'DWARF ARMORER · BUY & SELL', note: 'Highland Dwarf Outpost · armor, shields & bounties', empty: '' },
   fletching: { title: 'RANGER BENCH & QUARTERMASTER · CRAFT & BUY', note: 'Sylvan Ranger Camp · leathers, bows & arrows', empty: '' },
   campfire: { title: 'CAMPFIRE · COOK FISH & MEAT', note: 'Works at every campfire; also cooks Raw Beef & Raw Chicken', empty: '' },
+  mastery: { title: 'SKILL GUILD YARD · MASTERY CAPES', note: '9 Lv 50 mastery capes · buy each one when its skill reaches Lv 50', empty: '' },
+  tech: { title: 'SCRAPYARD SANCTUARY · TECH VENDOR', note: 'Iron Lattice components, ores, bars & supplies', empty: '' },
+  cyber: { title: 'CYBER-FORGE · SMELT, FORGE & AWAKEN', note: 'Scrapyard Sanctuary · Titanium bars & gear, hybrid gear, Weapon Awakening (+1 to +3)', empty: '' },
 };

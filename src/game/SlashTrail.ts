@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const MAX_SAMPLES = 18;
-const SAMPLE_LIFE = 0.17;
+const SAMPLE_LIFE = 0.16;
 
 interface TrailSample {
   base: THREE.Vector3;
@@ -23,9 +23,13 @@ export class SlashTrail {
   private material: THREE.MeshBasicMaterial;
   private colorBase: THREE.Color;
   private colorTip: THREE.Color;
+  private readonly initialBase: number;
+  private readonly initialTip: number;
   private scratch = new THREE.Color();
 
   constructor(scene: THREE.Scene, colorA: number, colorB: number) {
+    this.initialBase = colorA;
+    this.initialTip = colorB;
     this.colorBase = new THREE.Color(colorA);
     this.colorTip = new THREE.Color(colorB);
 
@@ -64,6 +68,17 @@ export class SlashTrail {
     this.mesh.renderOrder = 20;
     this.mesh.matrixAutoUpdate = false;
     scene.add(this.mesh);
+  }
+
+  /** Re-tints the crescent trail to the equipped weapon tier. */
+  setColors(colorA: number, colorB: number): void {
+    this.colorBase.setHex(colorA);
+    this.colorTip.setHex(colorB);
+  }
+
+  resetColors(): void {
+    this.colorBase.setHex(this.initialBase);
+    this.colorTip.setHex(this.initialTip);
   }
 
   addSample(base: THREE.Vector3, tip: THREE.Vector3): void {

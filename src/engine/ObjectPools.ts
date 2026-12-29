@@ -16,6 +16,8 @@ export interface Spark {
   life: number;
   maxLife: number;
   active: boolean;
+  /** Lowest Y this particle can fall to (ore chips settle on the ground). */
+  floorY: number;
 }
 
 export interface RangedShot {
@@ -29,6 +31,8 @@ export interface RangedShot {
   bossId: BossId | null;
   remoteId: string | null;
   livestock: LivestockAnimal | null;
+  /** Index of a Sunvale Homestead sheep target, or null. */
+  sheepIndex: number | null;
   damage: number;
   critical: boolean;
   active: boolean;
@@ -48,7 +52,7 @@ export class SparkPool {
       mesh.visible = false;
       mesh.frustumCulled = false;
       scene.add(mesh);
-      this.sparks.push({ mesh, vx: 0, vy: 0, vz: 0, sx: 0, sy: 0, sz: 0, life: 0, maxLife: 1, active: false });
+      this.sparks.push({ mesh, vx: 0, vy: 0, vz: 0, sx: 0, sy: 0, sz: 0, life: 0, maxLife: 1, active: false, floorY: -1e9 });
     }
   }
 
@@ -79,9 +83,47 @@ export class SparkPool {
       spark.sx = randomRange(-8, 8);
       spark.sy = randomRange(-8, 8);
       spark.sz = randomRange(-8, 8);
+      spark.floorY = -1e9;
       const life = randomRange(0.36, 0.58);
       spark.life = life;
       spark.maxLife = life;
+    }
+  }
+
+  /**
+   * Brief 8-12 chip burst for mined-out ore veins: alternating grey granite
+   * and tier-colored ore fragments popping outward and settling on the ground.
+   */
+  spawnChips(origin: THREE.Vector3, graniteColor: number, oreColor: number, count = 10): void {
+    const total = Math.max(8, Math.min(12, Math.round(count)));
+    const graniteMat = this.material(graniteColor);
+    const oreMat = this.material(oreColor);
+    for (let i = 0; i < total; i++) {
+      const spark = this.sparks[this.cursor];
+      this.cursor = (this.cursor + 1) % this.sparks.length;
+      const mesh = spark.mesh;
+      mesh.material = i % 2 === 0 ? graniteMat : oreMat;
+      mesh.position.set(
+        origin.x + randomRange(-0.28, 0.28),
+        origin.y + randomRange(-0.1, 0.2),
+        origin.z + randomRange(-0.28, 0.28),
+      );
+      mesh.scale.setScalar(randomRange(0.62, 1.05));
+      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      mesh.visible = true;
+      spark.active = true;
+      const angle = (i / total) * Math.PI * 2 + randomRange(-0.28, 0.28);
+      const speed = randomRange(1.5, 3.0);
+      spark.vx = Math.cos(angle) * speed;
+      spark.vz = Math.sin(angle) * speed;
+      spark.vy = randomRange(2.5, 4.3);
+      spark.sx = randomRange(-9, 9);
+      spark.sy = randomRange(-9, 9);
+      spark.sz = randomRange(-9, 9);
+      const life = randomRange(0.62, 0.95);
+      spark.life = life;
+      spark.maxLife = life;
+      spark.floorY = Math.max(0.04, origin.y - 0.9);
     }
   }
 
@@ -98,6 +140,15 @@ export class SparkPool {
       spark.mesh.position.x += spark.vx * dt;
       spark.mesh.position.y += spark.vy * dt;
       spark.mesh.position.z += spark.vz * dt;
+      if (spark.mesh.position.y <= spark.floorY) {
+        spark.mesh.position.y = spark.floorY;
+        spark.vy = 0;
+        spark.vx *= Math.max(0, 1 - dt * 7);
+        spark.vz *= Math.max(0, 1 - dt * 7);
+        spark.sx *= 0.4;
+        spark.sy *= 0.4;
+        spark.sz *= 0.4;
+      }
       spark.mesh.rotation.x += spark.sx * dt;
       spark.mesh.rotation.y += spark.sy * dt;
       spark.mesh.rotation.z += spark.sz * dt;
@@ -173,6 +224,7 @@ export class ArrowPool {
         bossId: null,
         remoteId: null,
         livestock: null,
+        sheepIndex: null,
         damage: 0,
         critical: false,
         active: false,

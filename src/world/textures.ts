@@ -43,16 +43,37 @@ function makeCanvas(width: number, height: number): { canvas: HTMLCanvasElement;
   return ctx ? { canvas, ctx } : null;
 }
 
+let maxAnisotropy = 1;
+const trackedTextures = new Set<THREE.CanvasTexture>();
+
+/** Applies the renderer's maximum supported anisotropy to every canvas texture. */
+export function setMaxTextureAnisotropy(value: number): void {
+  const next = Math.max(1, Math.min(16, Math.floor(value || 1)));
+  maxAnisotropy = next;
+  for (const texture of trackedTextures) {
+    if (texture.anisotropy !== next) {
+      texture.anisotropy = next;
+      texture.needsUpdate = true;
+    }
+  }
+}
+
+/** Current renderer anisotropy cap (used by the PBR texture library). */
+export function getMaxTextureAnisotropy(): number {
+  return maxAnisotropy;
+}
+
 function makeTexture(canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  texture.anisotropy = 1;
-  texture.magFilter = THREE.NearestFilter;
+  texture.anisotropy = maxAnisotropy;
+  texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  trackedTextures.add(texture);
   return texture;
 }
 
@@ -113,10 +134,10 @@ function fillNoiseBase(
 let grassTexture: THREE.CanvasTexture | null = null;
 let grassBumpTexture: THREE.CanvasTexture | null = null;
 
-/** Multi-tone organic grass blades, moss patches and soil speckles (tileable). */
+/** Crisp 512px multi-tone grass blades, clover clusters, moss patches and soil speckles (tileable). */
 export function getGrassTexture(): THREE.CanvasTexture {
   if (grassTexture) return grassTexture;
-  const size = 128;
+  const size = 512;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   grassTexture = texture;
@@ -125,72 +146,109 @@ export function getGrassTexture(): THREE.CanvasTexture {
   fillNoiseBase(ctx, size, 103, (n) => {
     // Light, multiply-friendly green base so biome vertex colours set the hue.
     const moss = Math.max(0, n - 0.42) * 2.2;
-    return [196 + n * 26 - moss * 22, 212 + n * 22 - moss * 6, 164 + n * 24 - moss * 32];
+    const fine = (n - 0.5) * 14;
+    return [196 + n * 26 - moss * 22 + fine, 212 + n * 22 - moss * 6 + fine, 164 + n * 24 - moss * 32 + fine * 0.6];
   });
   const rng = rngFor(0x9e3779b1);
-  // Soft mossy patches.
-  for (let i = 0; i < 26; i++) {
+  // Soft organic mossy/dry patches across the tile.
+  for (let i = 0; i < 86; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 14 + rng() * 26;
-    const ry = 9 + rng() * 18;
-    const shade = rng() < 0.5 ? 'rgba(108,142,80,0.20)' : 'rgba(150,164,92,0.16)';
-    wrapped(ctx, size, x, y, rx + 2, (px, py) => {
+    const rx = 34 + rng() * 86;
+    const ry = 22 + rng() * 58;
+    const pick = rng();
+    const shade = pick < 0.4 ? 'rgba(108,142,80,0.17)' : pick < 0.75 ? 'rgba(150,164,92,0.14)' : 'rgba(126,150,86,0.12)';
+    const rot = rng() * Math.PI;
+    wrapped(ctx, size, x, y, rx + 4, (px, py) => {
       ctx.fillStyle = shade;
       ctx.beginPath();
-      ctx.ellipse(px, py, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
     });
   }
-  // Soil speckles and tiny stones.
-  for (let i = 0; i < 190; i++) {
+  // Soil flecks, tiny stones and darker clover-bed shadows.
+  for (let i = 0; i < 980; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const r = 0.7 + rng() * 1.8;
-    wrapped(ctx, size, x, y, 4, (px, py) => {
-      ctx.fillStyle = rng() < 0.55 ? 'rgba(116,96,68,0.28)' : 'rgba(72,86,54,0.26)';
+    const r = 0.8 + rng() * 2.6;
+    const tone = rng();
+    wrapped(ctx, size, x, y, 7, (px, py) => {
+      ctx.fillStyle = tone < 0.4 ? 'rgba(116,96,68,0.26)' : tone < 0.8 ? 'rgba(72,86,54,0.24)' : 'rgba(166,178,130,0.22)';
       ctx.beginPath();
-      ctx.ellipse(px, py, r * 1.5, r, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, r * 1.6, r, rng() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     });
   }
-  // Grass blades in several tones, short tapered strokes.
+  // Layered grass blades in several tones: deep shadow layer first, then lit blades.
+  const shadeBlades = ['rgba(58,94,48,0.5)', 'rgba(72,108,58,0.48)', 'rgba(82,118,58,0.44)'];
   const bladeColors = [
-    'rgba(92,128,66,0.66)',
-    'rgba(118,154,82,0.58)',
-    'rgba(154,180,104,0.55)',
-    'rgba(72,108,58,0.55)',
-    'rgba(178,193,118,0.48)',
-    'rgba(132,148,78,0.5)',
+    'rgba(92,128,66,0.72)',
+    'rgba(118,154,82,0.66)',
+    'rgba(154,180,104,0.62)',
+    'rgba(72,108,58,0.6)',
+    'rgba(178,193,118,0.54)',
+    'rgba(132,148,78,0.58)',
+    'rgba(190,204,128,0.46)',
   ];
-  for (let i = 0; i < 620; i++) {
+  const drawBlade = (len: number, w: number, color: string): void => {
     const x = rng() * size;
     const y = rng() * size;
-    const len = 4 + rng() * 9;
-    const lean = (rng() - 0.5) * 0.95;
-    const color = bladeColors[Math.floor(rng() * bladeColors.length)];
-    const w = 0.9 + rng() * 1.2;
-    wrapped(ctx, size, x, y, len + 2, (px, py) => {
+    const lean = (rng() - 0.5) * 1.05;
+    const bend = rng() * 0.45;
+    wrapped(ctx, size, x, y, len + 4, (px, py) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = w;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(px + lean * len * 0.35, py - len * 0.6, px + lean * len, py - len);
+      ctx.quadraticCurveTo(px + lean * len * (0.35 + bend * 0.2), py - len * 0.58, px + lean * len, py - len);
       ctx.stroke();
+    });
+  };
+  for (let i = 0; i < 1150; i++) drawBlade(9 + rng() * 20, 1.4 + rng() * 1.7, shadeBlades[Math.floor(rng() * shadeBlades.length)]);
+  for (let i = 0; i < 2600; i++) drawBlade(10 + rng() * 26, 1.2 + rng() * 2.1, bladeColors[Math.floor(rng() * bladeColors.length)]);
+  // Fine sunlit blade tips for crisp close-up detail.
+  for (let i = 0; i < 620; i++) drawBlade(7 + rng() * 14, 1.1 + rng() * 1.2, 'rgba(208,220,150,0.5)');
+  // Clover clusters: three rounded leaflets around a pale center vein.
+  const cloverGreen = ['rgba(76,120,66,0.78)', 'rgba(96,138,74,0.72)', 'rgba(64,106,58,0.7)'];
+  for (let i = 0; i < 120; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const rad = 4.2 + rng() * 3.4;
+    const rot = rng() * Math.PI * 2;
+    const fill = cloverGreen[Math.floor(rng() * cloverGreen.length)];
+    wrapped(ctx, size, cx, cy, rad * 3, (px, py) => {
+      for (let leaf = 0; leaf < 3; leaf++) {
+        const a = rot + (leaf / 3) * Math.PI * 2;
+        const lx = px + Math.cos(a) * rad * 0.55;
+        const ly = py + Math.sin(a) * rad * 0.55;
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, rad, rad * 0.72, a, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(188,208,138,0.42)';
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, rad * 0.34, rad * 0.16, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(88,132,70,0.55)';
+      ctx.beginPath();
+      ctx.arc(px, py, rad * 0.28, 0, Math.PI * 2);
+      ctx.fill();
     });
   }
   // A few pale dry stalks for contrast.
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 150; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const len = 5 + rng() * 7;
-    wrapped(ctx, size, x, y, len + 2, (px, py) => {
+    const len = 12 + rng() * 22;
+    const lean = (rng() - 0.5) * 12;
+    wrapped(ctx, size, x, y, len + 4, (px, py) => {
       ctx.strokeStyle = 'rgba(214,204,150,0.42)';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.2 + rng() * 0.8;
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(px + (rng() - 0.5) * 5, py - len);
+      ctx.lineTo(px + lean, py - len);
       ctx.stroke();
     });
   }
@@ -201,7 +259,7 @@ export function getGrassTexture(): THREE.CanvasTexture {
 /** Height map for the grass ground (blades raised, soil dimpled). */
 export function getGrassBumpTexture(): THREE.CanvasTexture {
   if (grassBumpTexture) return grassBumpTexture;
-  const size = 128;
+  const size = 512;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   grassBumpTexture = texture;
@@ -212,15 +270,15 @@ export function getGrassBumpTexture(): THREE.CanvasTexture {
     return [v, v, v];
   });
   const rng = rngFor(0x51ed270b);
-  for (let i = 0; i < 540; i++) {
+  for (let i = 0; i < 2200; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const len = 4 + rng() * 10;
+    const len = 9 + rng() * 22;
     const lean = (rng() - 0.5) * 0.9;
     const bright = rng() < 0.72;
     const gray = bright ? 180 + Math.floor(rng() * 55) : 70 + Math.floor(rng() * 35);
-    const w = 0.9 + rng() * 1.1;
-    wrapped(ctx, size, x, y, len + 2, (px, py) => {
+    const w = 1.2 + rng() * 1.6;
+    wrapped(ctx, size, x, y, len + 3, (px, py) => {
       ctx.strokeStyle = `rgba(${gray},${gray},${gray},0.65)`;
       ctx.lineWidth = w;
       ctx.lineCap = 'round';
@@ -230,11 +288,11 @@ export function getGrassBumpTexture(): THREE.CanvasTexture {
       ctx.stroke();
     });
   }
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 500; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const r = 0.8 + rng() * 1.7;
-    wrapped(ctx, size, x, y, 4, (px, py) => {
+    const r = 0.9 + rng() * 2.2;
+    wrapped(ctx, size, x, y, 6, (px, py) => {
       ctx.fillStyle = 'rgba(52,52,52,0.5)';
       ctx.beginPath();
       ctx.ellipse(px, py, r * 1.4, r, rng() * Math.PI, 0, Math.PI * 2);
@@ -252,10 +310,10 @@ export function getGrassBumpTexture(): THREE.CanvasTexture {
 let roadTexture: THREE.CanvasTexture | null = null;
 let roadBumpTexture: THREE.CanvasTexture | null = null;
 
-/** Packed earth with pebbles, grit and subtle worn wheel ruts (tileable). */
+/** Crisp 512px packed earth: pebbles, gravel grain, mottling and feathered grass edges (tileable). */
 export function getRoadTexture(): THREE.CanvasTexture {
   if (roadTexture) return roadTexture;
-  const size = 128;
+  const size = 512;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
   roadTexture = texture;
@@ -268,66 +326,102 @@ export function getRoadTexture(): THREE.CanvasTexture {
   const rng = rngFor(0x2545f491);
   // Soft wheel ruts: two darker bands with a pale compressed edge.
   for (const cx of [size * 0.28, size * 0.72]) {
-    const grad = ctx.createLinearGradient(cx - 26, 0, cx + 26, 0);
+    const grad = ctx.createLinearGradient(cx - 90, 0, cx + 90, 0);
     grad.addColorStop(0, 'rgba(114,92,62,0)');
     grad.addColorStop(0.28, 'rgba(114,92,62,0.16)');
     grad.addColorStop(0.5, 'rgba(94,74,48,0.28)');
     grad.addColorStop(0.72, 'rgba(114,92,62,0.16)');
     grad.addColorStop(1, 'rgba(114,92,62,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(cx - 26, 0, 52, size);
+    ctx.fillRect(cx - 90, 0, 180, size);
     ctx.fillStyle = 'rgba(236,218,176,0.15)';
-    ctx.fillRect(cx - 34, 0, 6, size);
-    ctx.fillRect(cx + 28, 0, 6, size);
+    ctx.fillRect(cx - 118, 0, 12, size);
+    ctx.fillRect(cx + 106, 0, 12, size);
   }
-  // Earth mottling and sparse grass flecks from the bordering meadow.
-  for (let i = 0; i < 110; i++) {
+  // Fine gravel grain: tiny light and dark aggregate specks everywhere.
+  for (let i = 0; i < 3400; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 3 + rng() * 9;
-    const ry = 2 + rng() * 5;
-    const color = rng() < 0.55 ? 'rgba(140,116,80,0.20)' : 'rgba(224,208,170,0.18)';
-    wrapped(ctx, size, x, y, rx + 2, (px, py) => {
+    const r = 0.8 + rng() * 2.1;
+    const light = rng() < 0.52;
+    ctx.fillStyle = light ? `rgba(244,232,202,${0.16 + rng() * 0.22})` : `rgba(120,98,68,${0.14 + rng() * 0.22})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.3, r, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Earth mottling.
+  for (let i = 0; i < 260; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rx = 10 + rng() * 34;
+    const ry = 6 + rng() * 18;
+    const color = rng() < 0.55 ? 'rgba(140,116,80,0.16)' : 'rgba(224,208,170,0.14)';
+    const rot = rng() * Math.PI;
+    wrapped(ctx, size, x, y, rx + 4, (px, py) => {
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.ellipse(px, py, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
     });
   }
-  for (let i = 0; i < 46; i++) {
+  // Feathered grass-blend edges: soft translucent green dabs near both u edges
+  // so dirt paths melt organically into the surrounding meadow.
+  for (let i = 0; i < 420; i++) {
+    const edge = rng() < 0.5 ? 0 : 1;
+    const dist = Math.pow(rng(), 2.1) * 92;
+    const x = edge === 0 ? dist : size - dist;
+    const y = rng() * size;
+    const rx = 10 + rng() * 30;
+    const ry = 7 + rng() * 22;
+    const alpha = 0.08 + (1 - dist / 92) * 0.2;
+    ctx.fillStyle = rng() < 0.5 ? `rgba(112,142,78,${alpha})` : `rgba(146,168,94,${alpha * 0.85})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Sparse grass flecks and short blades from the bordering meadow.
+  for (let i = 0; i < 240; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const len = 3 + rng() * 5;
-    wrapped(ctx, size, x, y, len + 2, (px, py) => {
-      ctx.strokeStyle = rng() < 0.5 ? 'rgba(103,132,72,0.42)' : 'rgba(129,148,86,0.32)';
-      ctx.lineWidth = 1;
+    const len = 8 + rng() * 14;
+    const lean = (rng() - 0.5) * 8;
+    const edgeBias = Math.min(1, Math.min(x, size - x) / 120);
+    const alpha = 0.22 + (1 - edgeBias) * 0.36;
+    wrapped(ctx, size, x, y, len + 3, (px, py) => {
+      ctx.strokeStyle = rng() < 0.5 ? `rgba(103,132,72,${alpha})` : `rgba(129,148,86,${alpha * 0.82})`;
+      ctx.lineWidth = 1.2 + rng() * 1.1;
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(px + (rng() - 0.5) * 4, py - len);
+      ctx.quadraticCurveTo(px + lean * 0.3, py - len * 0.6, px + lean, py - len);
       ctx.stroke();
     });
   }
-  // Embedded pebbles and broken stones.
-  const pebbleColors = ['#dccba3', '#cbb891', '#e8dbb9', '#b5a382', '#d1bc94', '#a6967d'];
-  for (let i = 0; i < 190; i++) {
+  // Embedded pebbles and broken stones (packed, varied size and tone).
+  const pebbleColors = ['#dccba3', '#cbb891', '#e8dbb9', '#b5a382', '#d1bc94', '#a6967d', '#efe2c2', '#bfae8c'];
+  for (let i = 0; i < 520; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 1.4 + rng() * 4.2;
+    const rx = 2.4 + rng() * 11.5;
     const ry = rx * (0.55 + rng() * 0.35);
     const rot = rng() * Math.PI;
     const color = pebbleColors[Math.floor(rng() * pebbleColors.length)];
-    wrapped(ctx, size, x, y, rx + 3, (px, py) => {
-      ctx.fillStyle = 'rgba(84,68,46,0.35)';
+    wrapped(ctx, size, x, y, rx + 6, (px, py) => {
+      ctx.fillStyle = 'rgba(84,68,46,0.32)';
       ctx.beginPath();
-      ctx.ellipse(px + 1.1, py + 1.4, rx, ry, rot, 0, Math.PI * 2);
+      ctx.ellipse(px + 1.8, py + 2.2, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,245,220,0.3)';
+      ctx.fillStyle = 'rgba(255,245,220,0.32)';
       ctx.beginPath();
       ctx.ellipse(px - rx * 0.25, py - ry * 0.3, rx * 0.45, ry * 0.4, rot, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(110,92,64,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(px + rx * 0.22, py + ry * 0.28, rx * 0.42, ry * 0.3, rot, 0, Math.PI * 2);
       ctx.fill();
     });
   }
@@ -338,7 +432,7 @@ export function getRoadTexture(): THREE.CanvasTexture {
 /** Pebble/rut height map for dirt and cobble road strips. */
 export function getRoadBumpTexture(): THREE.CanvasTexture {
   if (roadBumpTexture) return roadBumpTexture;
-  const size = 128;
+  const size = 512;
   const made = makeCanvas(size, size);
   const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), false);
   roadBumpTexture = texture;
@@ -350,25 +444,25 @@ export function getRoadBumpTexture(): THREE.CanvasTexture {
   });
   // Ruts dip into the height field.
   for (const cx of [size * 0.28, size * 0.72]) {
-    const grad = ctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
+    const grad = ctx.createLinearGradient(cx - 84, 0, cx + 84, 0);
     grad.addColorStop(0, 'rgba(40,40,40,0)');
     grad.addColorStop(0.5, 'rgba(40,40,40,0.55)');
     grad.addColorStop(1, 'rgba(40,40,40,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(cx - 24, 0, 48, size);
+    ctx.fillRect(cx - 84, 0, 168, size);
   }
   const rng = rngFor(0x7f4a7c15);
-  for (let i = 0; i < 190; i++) {
+  for (let i = 0; i < 520; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 1.4 + rng() * 4.2;
+    const rx = 2.4 + rng() * 11.5;
     const ry = rx * (0.55 + rng() * 0.35);
     const rot = rng() * Math.PI;
     const gray = 185 + Math.floor(rng() * 55);
-    wrapped(ctx, size, x, y, rx + 3, (px, py) => {
+    wrapped(ctx, size, x, y, rx + 6, (px, py) => {
       ctx.fillStyle = 'rgba(40,40,40,0.45)';
       ctx.beginPath();
-      ctx.ellipse(px + 1.2, py + 1.4, rx, ry, rot, 0, Math.PI * 2);
+      ctx.ellipse(px + 1.8, py + 2.2, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = `rgb(${gray},${gray},${gray})`;
       ctx.beginPath();
@@ -859,6 +953,8 @@ export function getGroundGrainTexture(): THREE.CanvasTexture {
 }
 
 let waterTexture: THREE.CanvasTexture | null = null;
+let waterSurfaceTexture: THREE.CanvasTexture | null = null;
+let waterHighlightTexture: THREE.CanvasTexture | null = null;
 let waterBumpTexture: THREE.CanvasTexture | null = null;
 
 /** Stylized tileable ripple and glint map scrolled across rivers and ponds. */
@@ -906,6 +1002,82 @@ export function getWaterTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** Near-white tileable ripple map: multiplied by the opaque river blue #1b6ca8. */
+export function getWaterSurfaceTexture(): THREE.CanvasTexture {
+  if (waterSurfaceTexture) return waterSurfaceTexture;
+  const size = 128;
+  const made = makeCanvas(size, size);
+  const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
+  waterSurfaceTexture = texture;
+  if (!made) return texture;
+  const { ctx } = made;
+  const image = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const waveA = Math.sin((u * 3 + v * 2) * Math.PI * 2 + Math.sin(v * Math.PI * 4) * 0.9);
+      const waveB = Math.sin((u * -2 + v * 5) * Math.PI * 2 + 1.7);
+      const waveC = Math.sin((u * 5 + v * -3) * Math.PI * 2 + 0.4 + Math.sin(u * Math.PI * 2) * 0.7);
+      const noise = tileNoise(u * 8, v * 8, 8, 19);
+      const ridge = Math.max(0, waveA * 0.45 + waveB * 0.3 + waveC * 0.18 + (noise - 0.5) * 0.65);
+      const shimmer = Math.pow(ridge, 1.55);
+      const idx = (y * size + x) * 4;
+      image.data[idx] = Math.min(255, Math.round(247 + shimmer * 8));
+      image.data[idx + 1] = Math.min(255, Math.round(250 + shimmer * 5));
+      image.data[idx + 2] = Math.min(255, Math.round(253 + shimmer * 2));
+      image.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Black-based emissive mask with subtle cyan-white ripple streaks for #38bdf8 highlights. */
+export function getWaterHighlightTexture(): THREE.CanvasTexture {
+  if (waterHighlightTexture) return waterHighlightTexture;
+  const size = 128;
+  const made = makeCanvas(size, size);
+  const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
+  waterHighlightTexture = texture;
+  if (!made) return texture;
+  const { ctx } = made;
+  const image = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const waveA = Math.sin((u * 3 + v * 2) * Math.PI * 2 + Math.sin(v * Math.PI * 4) * 0.9);
+      const waveB = Math.sin((u * -2 + v * 5) * Math.PI * 2 + 1.7);
+      const waveC = Math.sin((u * 5 + v * -3) * Math.PI * 2 + 0.4 + Math.sin(u * Math.PI * 2) * 0.7);
+      const ridge = Math.max(0, waveA * 0.45 + waveB * 0.3 + waveC * 0.18);
+      const crest = Math.pow(Math.max(0, ridge - 0.34), 1.2);
+      const value = Math.min(120, Math.round(crest * 185));
+      const idx = (y * size + x) * 4;
+      image.data[idx] = value;
+      image.data[idx + 1] = value;
+      image.data[idx + 2] = value;
+      image.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  // Subtle elongated ripple highlights aligned across the channel.
+  const rng = rngFor(0x9e3779b9);
+  for (let i = 0; i < 44; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const w = 4 + rng() * 11;
+    wrapped(ctx, size, x, y, w + 2, (px, py) => {
+      ctx.fillStyle = `rgba(255,255,255,${0.3 + rng() * 0.34})`;
+      roundRect(ctx, px, py, w, 1.2 + rng() * 1.1, 1.2);
+      ctx.fill();
+    });
+  }
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /** Tileable ripple height map for glossy bump-lit water waves. */
 export function getWaterBumpTexture(): THREE.CanvasTexture {
   if (waterBumpTexture) return waterBumpTexture;
@@ -934,6 +1106,64 @@ export function getWaterBumpTexture(): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(image, 0, 0);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+let roofShingleTexture: THREE.CanvasTexture | null = null;
+
+/** Tileable layered shingle courses: staggered rounded tabs with shadow lips. */
+export function getRoofShingleTexture(): THREE.CanvasTexture {
+  if (roofShingleTexture) return roofShingleTexture;
+  const size = 128;
+  const made = makeCanvas(size, size);
+  const texture = makeTexture(made?.canvas ?? document.createElement('canvas'), true);
+  roofShingleTexture = texture;
+  if (!made) return texture;
+  const { ctx } = made;
+  ctx.fillStyle = '#c9c9c9';
+  ctx.fillRect(0, 0, size, size);
+  const rows = 6;
+  const rowH = size / rows;
+  const cols = 5;
+  const colW = size / cols;
+  const rng = rngFor(0x5e11a9);
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    const shade = ctx.createLinearGradient(0, y, 0, y + rowH);
+    shade.addColorStop(0, 'rgba(20,16,12,0.42)');
+    shade.addColorStop(0.22, 'rgba(255,255,255,0.14)');
+    shade.addColorStop(1, 'rgba(255,255,255,0.02)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, y, size, rowH);
+    const offset = (r % 2) * colW * 0.5;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * colW + offset;
+      const tone = 148 + Math.floor(rng() * 38);
+      ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
+      ctx.beginPath();
+      const w = colW - 2;
+      const top = y + 2;
+      const bottom = y + rowH - 1;
+      ctx.moveTo(x + 1, top);
+      ctx.lineTo(x + w, top);
+      ctx.lineTo(x + w, bottom - 3);
+      ctx.quadraticCurveTo(x + w, bottom, x + w - 4, bottom);
+      ctx.lineTo(x + 4, bottom);
+      ctx.quadraticCurveTo(x + 1, bottom, x + 1, bottom - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(30,22,16,0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+  for (let i = 0; i < 260; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    ctx.fillStyle = rng() < 0.5 ? 'rgba(255,245,220,0.10)' : 'rgba(20,12,8,0.12)';
+    ctx.fillRect(x, y, 1.4, 1.4);
+  }
   texture.needsUpdate = true;
   return texture;
 }

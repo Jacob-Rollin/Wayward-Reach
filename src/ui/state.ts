@@ -94,6 +94,7 @@ export const appState = {
   currentPromptKey: '',
   currentProgress: null as ProgressView | null,
   activeDrawerTab: 'backpack' as DrawerTab,
+  selectedSkillId: 'combat' as string,
   renderedRecipesStation: null as RecipeStation | null,
   creatorPadRow: 0,
   hurtTimer: 0,

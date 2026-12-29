@@ -1,9 +1,13 @@
 import { CALLSIGNS } from '../game/config';
 import {
   HAIR_COLORS,
-  HAIR_STYLES,
+  HAIR_COLOR_NAMES,
   PANTS_COLORS,
+  PANTS_COLOR_NAMES,
   SHIRT_COLORS,
+  SHIRT_COLOR_NAMES,
+  SHIRT_STYLES,
+  SKIN_COLOR_NAMES,
   SKIN_TONES,
   sanitizeAppearance,
   type CharacterAppearance,
@@ -12,9 +16,6 @@ import {
   callsignInput,
   characterStage,
   creatorPanels,
-  creatorPill,
-  creatorPillChip,
-  creatorPillText,
   hexCss,
   landingError,
   randomNameBtn,
@@ -32,35 +33,11 @@ const CREATOR_GROUPS: Array<{
   colors?: number[];
   names: string[];
 }> = [
-  {
-    key: 'skin',
-    label: 'Skin Tone',
-    short: 'Skin',
-    colors: SKIN_TONES,
-    names: ['Fair', 'Light', 'Tan', 'Warm', 'Bronze', 'Deep'],
-  },
-  { key: 'hairStyle', label: 'Hair Style', short: 'Hair', names: [...HAIR_STYLES] },
-  {
-    key: 'hairColor',
-    label: 'Hair Color',
-    short: 'Color',
-    colors: HAIR_COLORS,
-    names: ['Jet', 'Chestnut', 'Auburn', 'Golden', 'Crimson', 'Silver'],
-  },
-  {
-    key: 'shirt',
-    label: 'Shirt Color',
-    short: 'Shirt',
-    colors: SHIRT_COLORS,
-    names: ['Forest', 'Crimson', 'Cobalt', 'Amber', 'Violet', 'Slate'],
-  },
-  {
-    key: 'pants',
-    label: 'Pants Color',
-    short: 'Pants',
-    colors: PANTS_COLORS,
-    names: ['Charcoal', 'Plum', 'Indigo', 'Mocha', 'Olive', 'Taupe'],
-  },
+  { key: 'shirtStyle', label: 'Style / Outfit', short: 'Style', names: [...SHIRT_STYLES] },
+  { key: 'skin', label: 'Skin', short: 'Skin', colors: SKIN_TONES, names: [...SKIN_COLOR_NAMES] },
+  { key: 'hairColor', label: 'Hair Color', short: 'Hair Colour', colors: HAIR_COLORS, names: [...HAIR_COLOR_NAMES] },
+  { key: 'shirt', label: 'Outfit Color', short: 'Outfit Colour', colors: SHIRT_COLORS, names: [...SHIRT_COLOR_NAMES] },
+  { key: 'pants', label: 'Pants / Trim Color', short: 'Pants / Trim', colors: PANTS_COLORS, names: [...PANTS_COLOR_NAMES] },
 ];
 
 function creatorOptionName(group: (typeof CREATOR_GROUPS)[number], index: number): string {
@@ -98,20 +75,6 @@ export function renderCreator(): void {
         btn.setAttribute('aria-label', `${dir} ${group.label.toLowerCase()} (${name})`);
       });
     }
-  }
-  // Subtle option pill on the landing stage (for example "Skin • Warm").
-  const activeGroup = CREATOR_GROUPS[activeIndex];
-  const activeValues: Array<number | string> = activeGroup.colors ?? activeGroup.names;
-  const activeCurrent = Math.max(0, Math.min(activeValues.length - 1, profile.appearance[activeGroup.key]));
-  const activeName = creatorOptionName(activeGroup, activeCurrent);
-  creatorPillText.textContent = `${activeGroup.short} • ${activeName}`;
-  creatorPill.dataset.group = activeGroup.key;
-  creatorPill.dataset.value = activeName;
-  if (activeGroup.colors) {
-    creatorPillChip.style.display = 'inline-block';
-    creatorPillChip.style.background = hexCss(activeGroup.colors[activeCurrent]);
-  } else {
-    creatorPillChip.style.display = 'none';
   }
 }
 

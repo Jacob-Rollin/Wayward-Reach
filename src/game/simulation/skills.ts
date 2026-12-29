@@ -12,6 +12,9 @@ export const SKILL_INFO: Array<{ id: SkillName; label: string }> = [
   { id: 'prayer', label: 'Prayer' },
 ];
 
+/** Maximum level for every skill (Combat, Ranged, Prayer, Woodcutting, Mining, Crafting, Fishing). */
+export const MAX_SKILL_LEVEL = 99;
+
 export const SKILL_LABELS: Record<SkillName, string> = {
   woodcutting: 'Woodcutting',
   mining: 'Mining',
@@ -22,9 +25,9 @@ export const SKILL_LABELS: Record<SkillName, string> = {
   prayer: 'Prayer',
 };
 
-export const GEAR_TIER_ORDER: GearTier[] = ['bronze', 'iron', 'steel', 'mithril'];
+export const GEAR_TIER_ORDER: GearTier[] = ['bronze', 'iron', 'steel', 'mithril', 'titanium'];
 export const BOW_ORDER: BowKind[] = ['wooden', 'oak', 'willow'];
-export const SHIELD_ORDER: ShieldTier[] = ['bronze', 'iron', 'steel', 'mithril'];
+export const SHIELD_ORDER: ShieldTier[] = ['bronze', 'iron', 'steel', 'mithril', 'titanium'];
 
 export interface GearTierDef {
   label: string;
@@ -43,6 +46,7 @@ export const GEAR_TIERS: Record<GearTier, GearTierDef> = {
   iron: { label: 'Iron', level: 5, swordDamage: 9, blade: 0xb9c4ce, bladeEmissive: 0x3b4a58, edge: 0xf2f7fb, guard: 0x7c8792, scale: 1.08 },
   steel: { label: 'Steel', level: 12, swordDamage: 14, blade: 0xe8f1f8, bladeEmissive: 0x6e99c4, edge: 0xffffff, guard: 0xa9bccd, scale: 1.18 },
   mithril: { label: 'Mithril', level: 20, swordDamage: 20, blade: 0x7df3e6, bladeEmissive: 0x1c9a9a, edge: 0xe6fffc, guard: 0x3fb8b0, scale: 1.32 },
+  titanium: { label: 'Titanium', level: 30, swordDamage: 28, blade: 0xbfd0e0, bladeEmissive: 0x3a6a8c, edge: 0xf0fbff, guard: 0x7f98ad, scale: 1.42 },
 };
 
 export const GEAR_SLOT_LABELS: Record<GearSlot, string> = {
@@ -82,8 +86,10 @@ export function gearShortLabel(slot: GearSlot, tier: GearTier): string {
   return `${GEAR_TIERS[tier].label} ${GEAR_SLOT_LABELS[slot]}`;
 }
 
+/** Lv 1-50 progression curve: xpForNextLevel(level) = floor(85 * level^1.85). */
 export function xpForNextLevel(level: number): number {
-  return 40 + (level - 1) * 18;
+  if (level >= MAX_SKILL_LEVEL) return 0;
+  return Math.floor(85 * Math.pow(level, 1.85));
 }
 
 export function createSkills(): SkillsState {
@@ -111,6 +117,9 @@ export function cloneSkills(skills: SkillsState): SkillsState {
 }
 
 export function skillProgress(skill: SkillState): { level: number; into: number; need: number; pct: number } {
+  if (skill.level >= MAX_SKILL_LEVEL) {
+    return { level: MAX_SKILL_LEVEL, into: 0, need: 0, pct: 100 };
+  }
   const need = xpForNextLevel(skill.level);
   return {
     level: skill.level,
@@ -125,12 +134,21 @@ export function addSkillXp(skills: SkillsState, name: SkillName, amount: number)
   const gained: number[] = [];
   if (!Number.isFinite(amount) || amount <= 0) return gained;
   const state = skills[name];
+  if (state.level >= MAX_SKILL_LEVEL) {
+    state.level = MAX_SKILL_LEVEL;
+    state.xp = 0;
+    return gained;
+  }
   state.xp += Math.floor(amount);
   let need = xpForNextLevel(state.level);
-  while (state.xp >= need) {
+  while (state.level < MAX_SKILL_LEVEL && state.xp >= need) {
     state.xp -= need;
     state.level += 1;
     gained.push(state.level);
+    if (state.level >= MAX_SKILL_LEVEL) {
+      state.xp = 0;
+      break;
+    }
     need = xpForNextLevel(state.level);
   }
   return gained;

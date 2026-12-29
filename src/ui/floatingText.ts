@@ -13,14 +13,31 @@ import {
 import { appState, type RemoteTag } from './state';
 
 let toastTimer = 0;
+let toastFadeTimer = 0;
+const WARNING_TOAST_RE = /requires|inventory full|not enough|cannot|can't|locked|blocked|too low|need |must |backpack full|nothing to|unknown|unavailable/i;
 
-export function showToast(message: string, duration = 2600): void {
+/** Upper-center RPG toast banner. Requirement/error toasts hide the interact prompt and stay 4.5s. */
+export function showToast(message: string, duration = 4500): void {
   window.clearTimeout(toastTimer);
+  window.clearTimeout(toastFadeTimer);
   toastEl.textContent = message;
   toastEl.hidden = false;
+  toastEl.classList.remove('toast-out');
+  toastEl.classList.remove('toast-show');
+  // Restart the transition when a new message replaces an active toast.
+  void toastEl.offsetWidth;
+  toastEl.classList.add('toast-show');
+  body.classList.toggle('toast-warning', WARNING_TOAST_RE.test(message));
+  const fade = Math.min(320, Math.max(120, duration * 0.2));
   toastTimer = window.setTimeout(() => {
-    toastEl.hidden = true;
-  }, duration);
+    toastEl.classList.add('toast-out');
+    toastEl.classList.remove('toast-show');
+    toastFadeTimer = window.setTimeout(() => {
+      toastEl.hidden = true;
+      toastEl.classList.remove('toast-out');
+      body.classList.remove('toast-warning');
+    }, fade);
+  }, Math.max(0, duration - fade));
 }
 
 interface FloatPopup {
@@ -88,7 +105,7 @@ export function promptKeyLabel(): string {
   return 'F';
 }
 
-export function updatePrompt(info: PromptInfo | null, x: number, y: number, visible: boolean): void {
+export function updatePrompt(info: PromptInfo | null, _x: number, _y: number, visible: boolean): void {
   if (!info || !visible || appState.screen !== 'game') {
     if (!promptEl.hidden) promptEl.hidden = true;
     appState.currentPromptKey = '';
@@ -102,15 +119,11 @@ export function updatePrompt(info: PromptInfo | null, x: number, y: number, visi
     promptTextEl.textContent = info.verb;
     promptEl.hidden = false;
   }
-
-  const viewportW = window.innerWidth;
-  const viewportH = window.innerHeight;
-  const marginX = Math.min(128, viewportW * 0.3);
-  const bottomReserve = body.classList.contains('is-touch') ? 170 : 68;
-  const clampedX = clampNumber(x, marginX, viewportW - marginX);
-  const clampedY = clampNumber(y, 98, viewportH - bottomReserve);
-  promptEl.style.left = `${clampedX}px`;
-  promptEl.style.top = `${clampedY}px`;
+  // Fixed lower-center HUD pill above the hotbar: never projected over the
+  // target's nameplate or quest marker. Clear any stale inline coordinates.
+  promptEl.style.left = '';
+  promptEl.style.top = '';
+  promptEl.classList.toggle('is-touch', body.classList.contains('is-touch'));
 }
 
 const remoteTags = new Map<string, RemoteTag>();

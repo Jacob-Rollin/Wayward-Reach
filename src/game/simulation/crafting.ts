@@ -1,25 +1,62 @@
 // Station recipe lookups, requirements, state and apply rules.
-import { BACKPACK_SLOTS, INVENTORY_ITEMS, type InventoryKey, type PartyInventory } from './inventory';
+import { BACKPACK_SLOTS, INVENTORY_ITEMS, slotsForCount, type InventoryKey, type PartyInventory } from './inventory';
 import type { PartyCounters, Upgrades } from './party';
 import { findRecipe, recipesForStation, STATION_COPY, type RecipeStation, type StationRecipe } from './recipes';
 import { BOW_INFO, SHIELD_INFO, bowEquipBlocked, shieldEquipBlocked } from './loadout';
 import { GEAR_SLOT_SKILL, GEAR_TIERS, SKILL_LABELS, bowRank, gearName, gearTierRank, shieldRank } from './skills';
 import type { BowKind, GearSlot, GearTier, ShieldTier, SkillsState } from './types';
 
+/** Any raw fish item can satisfy the generic `rawFish` recipe ingredient. */
+const RAW_FISH_FLEX_KEYS: InventoryKey[] = ['rawFish', 'shrimp', 'trout', 'salmon', 'lobster', 'swordfish'];
+
+function flexibleStock(inventory: PartyInventory, key: InventoryKey): number {
+  if (key === 'rawFish') {
+    let total = 0;
+    for (const raw of RAW_FISH_FLEX_KEYS) total += Math.max(0, inventory[raw] ?? 0);
+    return total;
+  }
+  return Math.max(0, inventory[key] ?? 0);
+}
+
+/** Deducts a recipe cost, taking flexible raw-fish requirements from any fish stack. */
+export function deductRecipeCost(cost: Partial<PartyInventory>, inventory: PartyInventory): void {
+  for (const item of INVENTORY_ITEMS) {
+    const amount = cost[item.key] ?? 0;
+    if (amount <= 0) continue;
+    if (item.key === 'rawFish') {
+      let left = amount;
+      for (const raw of RAW_FISH_FLEX_KEYS) {
+        if (left <= 0) break;
+        const take = Math.min(left, Math.max(0, inventory[raw] ?? 0));
+        if (take > 0) {
+          inventory[raw] -= take;
+          left -= take;
+        }
+      }
+    } else {
+      inventory[item.key] -= amount;
+    }
+  }
+}
+
 export function recipeFitsBackpack(recipe: StationRecipe, inventory: PartyInventory): boolean {
   if (!recipe.gain) return true;
   const after = { ...inventory };
-  for (const item of INVENTORY_ITEMS) after[item.key] -= recipe.cost[item.key] ?? 0;
+  deductRecipeCost(recipe.cost, after);
   let used = 0;
   for (const item of INVENTORY_ITEMS) {
     const next = after[item.key] + (recipe.gain[item.key] ?? 0);
-    if (next > 0) used += 1;
+    used += slotsForCount(item.key, next);
   }
   return used <= BACKPACK_SLOTS;
 }
 
 export function canAfford(cost: Partial<PartyInventory>, inventory: PartyInventory): boolean {
-  return INVENTORY_ITEMS.every((item) => (cost[item.key] ?? 0) <= inventory[item.key]);
+  return INVENTORY_ITEMS.every((item) => {
+    const amount = cost[item.key] ?? 0;
+    if (amount <= 0) return true;
+    return flexibleStock(inventory, item.key) >= amount;
+  });
 }
 
 export function costLabel(cost: Partial<PartyInventory>): string {
@@ -232,9 +269,7 @@ export function applyStationRecipe(
       }
     }
     if (!canAfford(recipe.cost, inventory)) return { ok: false, name: recipe.name, station: recipe.station };
-    for (const item of INVENTORY_ITEMS) {
-      inventory[item.key] -= recipe.cost[item.key] ?? 0;
-    }
+    deductRecipeCost(recipe.cost, inventory);
     upgrades.owned[slot].push(tier);
     upgrades.owned[slot].sort((a, b) => gearTierRank(a) - gearTierRank(b));
     let equippedTier: GearTier | undefined;
@@ -258,9 +293,7 @@ export function applyStationRecipe(
       return { ok: false, name: recipe.name, station: recipe.station };
     }
     if (!canAfford(recipe.cost, inventory)) return { ok: false, name: recipe.name, station: recipe.station };
-    for (const item of INVENTORY_ITEMS) {
-      inventory[item.key] -= recipe.cost[item.key] ?? 0;
-    }
+    deductRecipeCost(recipe.cost, inventory);
     upgrades.ownedBow.push(tier);
     upgrades.ownedBow.sort((a, b) => bowRank(a) - bowRank(b));
     let equippedBow: BowKind | undefined;
@@ -278,9 +311,7 @@ export function applyStationRecipe(
       return { ok: false, name: recipe.name, station: recipe.station };
     }
     if (!canAfford(recipe.cost, inventory)) return { ok: false, name: recipe.name, station: recipe.station };
-    for (const item of INVENTORY_ITEMS) {
-      inventory[item.key] -= recipe.cost[item.key] ?? 0;
-    }
+    deductRecipeCost(recipe.cost, inventory);
     upgrades.ownedShield.push(tier);
     upgrades.ownedShield.sort((a, b) => shieldRank(a) - shieldRank(b));
     let equippedShield: ShieldTier | undefined;
@@ -296,9 +327,7 @@ export function applyStationRecipe(
   }
   if (!canAfford(recipe.cost, inventory)) return { ok: false, name: recipe.name, station: recipe.station, reason: 'Need more materials' };
   if (!recipeFitsBackpack(recipe, inventory)) return { ok: false, name: recipe.name, station: recipe.station, reason: 'Backpack full (28 slots)' };
-  for (const item of INVENTORY_ITEMS) {
-    inventory[item.key] -= recipe.cost[item.key] ?? 0;
-  }
+  deductRecipeCost(recipe.cost, inventory);
   if (recipe.gain) {
     for (const item of INVENTORY_ITEMS) {
       inventory[item.key] += recipe.gain[item.key] ?? 0;
@@ -306,7 +335,7 @@ export function applyStationRecipe(
   }
   if (recipe.station === 'furnace' || recipe.station === 'smelter') {
     counters.bars += recipe.gain?.bronzeBar ?? 0;
-    counters.bars += (recipe.gain?.ironBar ?? 0) + (recipe.gain?.steelBar ?? 0) + (recipe.gain?.mithrilBar ?? 0) + (recipe.gain?.runiteBar ?? 0);
+    counters.bars += (recipe.gain?.ironBar ?? 0) + (recipe.gain?.steelBar ?? 0) + (recipe.gain?.mithrilBar ?? 0) + (recipe.gain?.titaniumBar ?? 0) + (recipe.gain?.runiteBar ?? 0);
     if (counters.bars === 0) counters.bars += 1;
   }
   if (recipe.station === 'hearth' || recipe.station === 'campfire') counters.cooked += 1;

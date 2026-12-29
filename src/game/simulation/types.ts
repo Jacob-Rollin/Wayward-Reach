@@ -9,17 +9,18 @@ export interface SkillState {
 
 export type SkillsState = Record<SkillName, SkillState>;
 
-export type TreeKind = 'normal' | 'oak' | 'willow' | 'yew' | 'magic';
-export type OreKind = 'copper' | 'tin' | 'iron' | 'mithril' | 'runite';
-export type FishKind = 'shrimp' | 'trout' | 'lobster';
-export type GearTier = 'none' | 'bronze' | 'iron' | 'steel' | 'mithril';
+export type TreeKind = 'normal' | 'oak' | 'birch' | 'pine' | 'willow' | 'yew' | 'magic';
+export type OreKind = 'copper' | 'tin' | 'iron' | 'coal' | 'mithril' | 'runite' | 'titanium' | 'aether';
+export type FishKind = 'shrimp' | 'trout' | 'salmon' | 'lobster' | 'swordfish';
+export type GearTier = 'none' | 'bronze' | 'iron' | 'steel' | 'mithril' | 'titanium';
 export type GearSlot = 'sword' | 'hatchet' | 'pickaxe';
-export type ShieldTier = 'none' | 'bronze' | 'iron' | 'steel' | 'mithril';
+export type ShieldTier = 'none' | 'bronze' | 'iron' | 'steel' | 'mithril' | 'titanium';
 export type BowKind = 'none' | 'wooden' | 'oak' | 'willow';
 export type FoodKind =
   | 'rations'
   | 'cookedFish'
   | 'cookedMeat'
+  | 'cookedVenison'
   | 'heartyRation'
   | 'cookedShrimp'
   | 'cookedTrout'
@@ -28,7 +29,11 @@ export type FoodKind =
   | 'roastTrout'
   | 'roastLobster'
   | 'cookedBeef'
-  | 'cookedChicken';
-export type BossId = 'mossGiant' | 'stoneGolem' | 'goblinWarlord' | 'swampLich' | 'emberDragon' | 'chaosTitan';
+  | 'cookedChicken'
+  | 'cookedSwordfish'
+  | 'berryPie'
+  | 'herbFishStew'
+  | 'spicedHuntersRoast';
+export type BossId = 'mossGiant' | 'stoneGolem' | 'goblinWarlord' | 'swampLich' | 'emberDragon' | 'chaosTitan' | 'arcWarden' | 'overlordPrime' | 'prototypeHarvester' | 'rogueTurretCore';
 
-export type SlayerEnemy = 'spider' | 'rockCrab' | 'goblinScout' | 'goblinBrute' | 'skeleton' | 'darkKnight';
+export type SlayerEnemy = 'spider' | 'rockCrab' | 'goblinScout' | 'goblinBrute' | 'skeleton' | 'darkKnight' | 'watchtowerSkeleton' | 'ironridgeGolem' | 'scoutDrone' | 'dormantMech' | 'cyberHound' | 'shieldBot' | 'assaultMech' | 'eliteAssaultMech' | 'laserDrone' | 'defenseTurret';

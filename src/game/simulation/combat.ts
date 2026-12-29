@@ -55,10 +55,12 @@ export function finalMeleeDamage(
   critical: boolean,
   strengthActive: boolean,
   prayerActive: boolean,
+  surgeActive = false,
 ): number {
   const strengthMult = strengthActive ? STRENGTH_POTION_MULT : 1;
   const prayerMult = prayerActive ? PRAYER_BUFF_MULT : 1;
-  return Math.max(1, Math.round(baseDamage * (critical ? 2 : 1) * strengthMult * prayerMult));
+  const surgeMult = surgeActive ? 1.2 : 1;
+  return Math.max(1, Math.round(baseDamage * (critical ? 2 : 1) * strengthMult * prayerMult * surgeMult));
 }
 
 /** Final arrow damage with arrow bonus, critical and Prayer buffs. */
@@ -67,9 +69,11 @@ export function finalRangedDamage(
   arrowBonus: number,
   critical: boolean,
   prayerActive: boolean,
+  surgeActive = false,
 ): number {
   const prayerMult = prayerActive ? PRAYER_BUFF_MULT : 1;
-  return Math.max(1, Math.round((bowDamage + arrowBonus) * (critical ? 2 : 1) * prayerMult));
+  const surgeMult = surgeActive ? 1.2 : 1;
+  return Math.max(1, Math.round((bowDamage + arrowBonus) * (critical ? 2 : 1) * prayerMult * surgeMult));
 }
 
 export interface IncomingDamageResult {

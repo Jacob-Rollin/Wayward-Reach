@@ -1,12 +1,13 @@
 import './style.css';
+import './ui/polish.css';
 import { InputManager } from './game/Input';
 import { Sfx } from './audio/Sfx';
 import { sanitizeChatText } from './game/simulation/chat';
 import { Game, type GameEvents } from './game/Game';
 import { Network, sanitizeName } from './game/Network';
 import { SaveManager, type AuthResult, type SaveData, type SaveStatus } from './game/SaveManager';
-import { BOSS_DEFS, type StationKind } from './game/config';
-import { sanitizeAppearance } from './game/progression';
+import { BOSS_DEFS, STATION_BY_ID, isNamedNpcStation, type StationKind } from './game/config';
+import { sanitizeAppearance, skillProgress } from './game/progression';
 import { saveGraphicsQuality } from './game/graphicsQuality';
 import {
   accountBar,
@@ -27,20 +28,30 @@ import {
   callsignRow,
   canvas,
   chatToggle,
+  controlHint,
+  controlsCloseBtn,
+  controlsHelpBtn,
+  controlsKeybindsBtn,
+  controlsPopup,
+  keybindsBody,
+  keybindsCloseBtn,
+  keybindsOverlay,
   coopCloseBtn,
   coopCopyBtn,
   coopCopyText,
   coopLeaveBtn,
   coopPanel,
   coopRosterEl,
+  craftBackdrop,
   craftCloseBtn,
   craftDrawer,
   creatorSection,
+  dialogueCloseX,
+  dialogueOverlay,
   drawerTabButtons,
   downedBanner,
   enterWorldText,
-  graphicsToggleBtn,
-  graphicsToggleState,
+  graphicsPresetButtons,
   guestPlayBtn,
   heroCardBtn,
   homeTeleportBtn,
@@ -57,7 +68,6 @@ import {
   quickChatInput,
   quickChatOverlay,
   quickChatPhraseBtns,
-  rationChip,
   roomChip,
   settingsAccountName,
   settingsCloseBtn,
@@ -66,11 +76,17 @@ import {
   settingsSaveState,
   settingsSignOutBtn,
   settingsToggle,
-  skillsToggle,
+  devUnlimitedGpBtn,
+  devUnlimitedGpState,
+  devAddGpBtn,
+  devMaxSkillsBtn,
+  devTeleportLatticeBtn,
+  devTeleportEmberwoodBtn,
   slayerClaimBtn,
   soloPlayBtn,
   soundToggleBtn,
   soundToggleState,
+  worldMapBtn,
 } from './ui/dom';
 import {
   clearRemoteTags,
@@ -87,17 +103,23 @@ import {
   updateChatBubbleAnchor,
 } from './ui/chat';
 import {
+  applyBuffIcons,
   applyGuardUi,
   applyHomeUi,
   applyHp,
+  applyPrayer,
   applyStats,
+  applyXpSliver,
   hideLevelUpBanner,
   hideZoneBanner,
+  initHudPolish,
+  initQuestTracker,
   resetBlockUi,
   resetHomeTeleportUi,
   setBossBar,
   setHudHero,
   setLocation,
+  setXpTooltip,
   showLevelUpBanner,
   showZoneBanner,
   updateControlHint,
@@ -115,6 +137,7 @@ import {
   isWorldMapOpen,
   showWorldMap,
 } from './ui/worldMap';
+import { closeNpcDialogue, isNpcDialogueOpen, openNpcDialogue } from './ui/dialogue';
 import {
   hideCraftDrawer,
   isStationDrawerOpen,
@@ -123,6 +146,14 @@ import {
   showCraftDrawer,
   showStationDrawer,
 } from './ui/drawers';
+import {
+  closeHotbarPicker,
+  initHotbar,
+  resetHotbar,
+  setHotbarHomeState,
+  triggerHotbarSlot,
+  updateHotbar,
+} from './ui/hotbar';
 import {
   initCreatorInteractions,
   startCreatorGamepadPoll,
@@ -137,6 +168,18 @@ import {
   resetJoystickState,
 } from './ui/touchControls';
 import { initPerfHud, updatePerfHud } from './ui/perfHud';
+import { prewarmItemThumbnails } from './ui/itemThumbnails';
+import {
+  gltfActorSnapshot,
+  gltfActorStats,
+  gltfLibraryFullyLoaded,
+  gltfLibrarySummary,
+  preloadGltfLibrary,
+} from './engine/GltfLibrary';
+import { buildWorldGlb } from './world/worldExport';
+import { preloadTiledMaps, tiledSummary } from './world/tiled/tiledMaps';
+import { preloadPbrTextures } from './world/pbrTextures';
+import { getTiledWorldStats } from './world/tiled/tiledRuntime';
 
 // ---------------------------------------------------------------------------
 // Input and touch controls
@@ -144,6 +187,8 @@ import { initPerfHud, updatePerfHud } from './ui/perfHud';
 
 const input = new InputManager(canvas);
 initTouchControls(input);
+initHudPolish();
+initQuestTracker();
 // Gameplay UI buttons never keep keyboard focus: WASD / Space / E / F stay with the game.
 document.addEventListener('focusin', (event) => {
   if (body.dataset.screen !== 'game') return;
@@ -157,13 +202,16 @@ sfx.installUnlock();
 // Game instance
 // ---------------------------------------------------------------------------
 
+const dungeonFadeEl = document.getElementById('dungeon-fade');
+
 const gameEvents: GameEvents = {
   onStats: (stats) => applyStats(stats),
   onHp: (hp, maxHp) => applyHp(hp, maxHp),
   onPrompt: (info, x, y, visible) => updatePrompt(info, x, y, visible),
   onFloat: (text, x, y, kind) => spawnFloat(text, x, y, kind),
   onSfx: (name) => sfx.play(name),
-  onChatBubble: (id, text) => showChatBubble(id, text),
+  onAmbience: (snapshot) => sfx.updateAmbience(snapshot),
+  onChatBubble: (id, text, persistent) => showChatBubble(id, text, persistent),
   onChatAnchor: (id, x, y, visible) => updateChatBubbleAnchor(id, x, y, visible),
   onChatSend: (text) => appState.network?.sendChat(text),
   onLocation: (name, danger, pvp) => {
@@ -173,7 +221,13 @@ const gameEvents: GameEvents = {
     body.classList.toggle('pvp-active', inPvp);
   },
   onGuard: (state) => applyGuardUi(state),
-  onHomeTeleport: (progress, active, cooldown) => applyHomeUi(progress, active, cooldown),
+  onHomeTeleport: (progress, active, cooldown) => {
+    applyHomeUi(progress, active, cooldown);
+    setHotbarHomeState(progress, active, cooldown);
+  },
+  onFade: (opacity) => {
+    if (dungeonFadeEl) dungeonFadeEl.style.opacity = opacity.toFixed(2);
+  },
   onDowned: (downed) => {
     downedBanner.hidden = !downed;
     if (downed) {
@@ -191,6 +245,12 @@ const gameEvents: GameEvents = {
   onLocalState: (state) => appState.network?.sendState(state),
   onProgress: (view) => {
     renderProgress(view);
+    updateHotbar(view);
+    applyPrayer(view.buffs.prayer);
+    applyBuffIcons(view.buffs);
+    const combatXp = skillProgress(view.skills.combat);
+    applyXpSliver(combatXp.pct);
+    setXpTooltip(combatXp);
     if (appState.saveManager && appState.game.isPlaying) {
       appState.saveManager.observe(appState.game.getSaveData());
       syncSaveUi();
@@ -199,10 +259,10 @@ const gameEvents: GameEvents = {
   onZoneBanner: (name, subtitle, danger) => showZoneBanner(name, subtitle, danger),
   onBoss: (bar) => setBossBar(bar),
   onOpenStation: (station) => openStationDrawer(station),
-  onToast: (message) => showToast(message, 2800),
+  onToast: (message) => showToast(message, 4500),
   onLevelUp: (label, level) => {
     showLevelUpBanner(label, level);
-    showToast(`${label} reached level ${level}!`, 2400);
+    showToast(`${label} reached level ${level}!`, 4500);
   },
   onBossDefeated: (bossId, trophy, allDone) => {
     const def = BOSS_DEFS.find((entry) => entry.id === bossId);
@@ -219,6 +279,31 @@ const gameEvents: GameEvents = {
   onPartyChanged: (snapshot) => appState.network?.publishParty(snapshot),
   onPartyAction: (action) => appState.network?.sendPartyAction(action),
 };
+
+// Load the CC0 GLB library before the world is built so tree/rock prototypes and
+// the hero rig can use the real meshes. A failed or slow file keeps its
+// procedural fallback, so boot never blocks on the assets.
+await preloadGltfLibrary();
+// Render every cached 64x64 inventory thumbnail once at startup so opening the
+// backpack, bank, shop or crafting UI never touches the offscreen renderer.
+const prewarmThumbnails = (): void => {
+  try {
+    prewarmItemThumbnails();
+  } catch (error) {
+    console.warn('[thumbnails] prewarm skipped; lazy rendering stays active.', error);
+  }
+};
+prewarmThumbnails();
+// If the boot timeout resolved before a few GLBs settled, finish the cache as
+// soon as the full library is ready (idempotent: cached keys are skipped).
+void gltfLibraryFullyLoaded().then(prewarmThumbnails);
+// Load the 1K PBR ground/building texture set before the world and its static
+// atlas are built so merged surfaces sample the real files.
+await preloadPbrTextures();
+
+// Load the Tiled maps (public/maps/*.json) before the world is built. Missing
+// or malformed maps fall back to the procedural layout without blocking boot.
+await preloadTiledMaps();
 
 const game = new Game(canvas, input, gameEvents);
 appState.game = game;
@@ -257,7 +342,7 @@ function syncSaveUi(): void {
 
 saveManager.onStatus = (status: SaveStatus, message?: string) => {
   syncSaveUi();
-  if (status === 'error' && message && appState.signedIn) showToast(message, 3200);
+  if (status === 'error' && message && appState.signedIn) showToast(message, 4500);
 };
 
 function showAuthMessage(text: string, isError = false): void {
@@ -306,6 +391,8 @@ function updateAccountBar(): void {
 
 function setLandingStage(stage: 'auth' | 'creator'): void {
   const creator = stage === 'creator';
+  body.dataset.landingStage = stage;
+  game.setPreviewStage(stage);
   authPanel.hidden = creator;
   accountBar.hidden = !creator;
   callsignRow.hidden = !creator;
@@ -440,11 +527,16 @@ function resetTransientUi(): void {
   clearRemoteTags();
   downedBanner.hidden = true;
   coopPanel.hidden = true;
+  closeNpcDialogue(false);
   hideCraftDrawer();
   hideWorldMap();
-  skillsToggle.setAttribute('aria-pressed', 'false');
   settingsMenu.hidden = true;
   settingsToggle.setAttribute('aria-expanded', 'false');
+  settingsToggle.classList.remove('active');
+  controlsPopup.hidden = true;
+  controlsHelpBtn.setAttribute('aria-expanded', 'false');
+  keybindsOverlay.hidden = true;
+  resetHotbar();
   hideQuickChatUi();
   hideLevelUpBanner();
   resetChatBubbles();
@@ -480,8 +572,10 @@ function setScreen(next: 'landing' | 'game'): void {
 function anyModalOpen(): boolean {
   return (
     !craftDrawer.hidden ||
+    isNpcDialogueOpen() ||
     !coopPanel.hidden ||
     !settingsMenu.hidden ||
+    !keybindsOverlay.hidden ||
     !quickChatOverlay.hidden ||
     isWorldMapOpen()
   );
@@ -495,6 +589,8 @@ function hideQuickChatUi(): void {
 
 function openQuickChat(): void {
   if (appState.screen !== 'game' || !quickChatOverlay.hidden) return;
+  closeKeybindsModal(false);
+  closeNpcDialogue(false);
   closeCraftDrawer(false);
   closeSettingsMenu(false);
   closeCoopPanel(false);
@@ -536,10 +632,12 @@ function syncPauseState(resume = true): void {
 
 function openCraftDrawer(tab: DrawerTab = 'backpack'): void {
   if (appState.screen !== 'game') return;
+  closeKeybindsModal(false);
   closeWorldMap(false);
   closeSettingsMenu(false);
   closeCoopPanel(false);
   closeQuickChat(false);
+  closeNpcDialogue(false);
   resetJoystickState();
   // The personal Character Drawer only ever shows Backpack, Worn, Skills, Quests.
   showCraftDrawer(tab);
@@ -547,15 +645,35 @@ function openCraftDrawer(tab: DrawerTab = 'backpack'): void {
 }
 
 /** Opens a station or shop UI. Only reached from Interact / tapping a station in the world. */
-function openStationDrawer(station: StationKind): void {
+function openStationDrawer(station: StationKind, bypassNamedDialogue = false): void {
   if (appState.screen !== 'game') return;
+  closeKeybindsModal(false);
   closeWorldMap(false);
   closeSettingsMenu(false);
   closeCoopPanel(false);
   closeQuickChat(false);
   resetJoystickState();
+  const stationDef = STATION_BY_ID.get(station);
+  // Bank counters and tellers open the shared Bank Vault modal directly.
+  const directBankService = stationDef?.tab === 'bank';
+  if (!bypassNamedDialogue && !directBankService && isNamedNpcStation(station)) {
+    hideCraftDrawer();
+    dialogueOverlayOpenFor(station);
+    syncPauseState(true);
+    return;
+  }
+  closeNpcDialogue(false);
   showStationDrawer(station);
   syncPauseState(true);
+}
+
+function dialogueOverlayOpenFor(station: StationKind): void {
+  openNpcDialogue(station, {
+    onOpenService: (serviceStation) => openStationDrawer(serviceStation, true),
+    onClose: (resume) => {
+      if (resume) syncPauseState(true);
+    },
+  });
 }
 
 function toggleCharacterDrawer(): void {
@@ -579,15 +697,40 @@ function closeCraftDrawer(resume = true): void {
   syncPauseState(resume);
 }
 
+function hideControlsPopup(): void {
+  controlsPopup.hidden = true;
+  controlsHelpBtn.setAttribute('aria-expanded', 'false');
+}
+
+function closeKeybindsModal(resume = true): void {
+  if (keybindsOverlay.hidden) return;
+  keybindsOverlay.hidden = true;
+  resetJoystickState();
+  syncPauseState(resume);
+}
+
+function openKeybindsModal(): void {
+  if (appState.screen !== 'game') return;
+  hideControlsPopup();
+  keybindsBody.innerHTML = controlHint.innerHTML;
+  keybindsOverlay.hidden = false;
+  syncPauseState(true);
+}
+
 function openSettingsMenu(): void {
   if (appState.screen !== 'game' || !settingsMenu.hidden) return;
+  closeKeybindsModal(false);
+  closeNpcDialogue(false);
   closeCraftDrawer(false);
   closeCoopPanel(false);
   closeQuickChat(false);
   resetJoystickState();
   syncSaveUi();
+  hideControlsPopup();
   settingsMenu.hidden = false;
   settingsToggle.setAttribute('aria-expanded', 'true');
+  settingsToggle.classList.add('active');
+  syncDeveloperGpUi();
   syncPauseState(true);
 }
 
@@ -595,12 +738,16 @@ function closeSettingsMenu(resume = true): void {
   if (settingsMenu.hidden) return;
   settingsMenu.hidden = true;
   settingsToggle.setAttribute('aria-expanded', 'false');
+  settingsToggle.classList.remove('active');
+  hideControlsPopup();
   resetJoystickState();
   syncPauseState(resume);
 }
 
 function openWorldMap(): void {
   if (appState.screen !== 'game' || isWorldMapOpen()) return;
+  closeKeybindsModal(false);
+  closeNpcDialogue(false);
   closeCraftDrawer(false);
   closeSettingsMenu(false);
   closeCoopPanel(false);
@@ -833,6 +980,7 @@ function openCoopPanel(): void {
   }
   closeSettingsMenu(false);
   closeCraftDrawer(false);
+  closeNpcDialogue(false);
   closeQuickChat(false);
   resetJoystickState();
   renderRoster(coopRosterEl, appState.currentRoster);
@@ -921,15 +1069,15 @@ roomChip.addEventListener('click', () => {
   else closeCoopPanel(true);
 });
 
-rationChip.addEventListener('click', () => {
-  if (appState.screen === 'game') game.useRation();
-});
+craftBackdrop.addEventListener('click', () => closeCraftDrawer(true));
 
 homeTeleportBtn.addEventListener('click', () => {
   if (appState.screen === 'game') game.startHomeTeleport();
 });
 
 minimapToggle.addEventListener('click', () => toggleMinimap());
+worldMapBtn.addEventListener('click', () => openWorldMap());
+initHotbar();
 
 minimapWrap.addEventListener('click', (event) => {
   event.preventDefault();
@@ -977,20 +1125,28 @@ slayerClaimBtn.addEventListener('click', () => {
   if (appState.screen === 'game') game.claimSlayerTask();
 });
 
-skillsToggle.addEventListener('click', () => {
-  if (craftDrawer.hidden) openCraftDrawer('backpack');
-  else closeCraftDrawer(true);
-});
-
 drawerTabButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     const tab = btn.dataset.tab as DrawerTab | undefined;
     if (!tab) return;
+    if (craftDrawer.hidden || isStationDrawerOpen()) {
+      openCraftDrawer(tab);
+      return;
+    }
+    if (appState.activeDrawerTab === tab) {
+      closeCraftDrawer(true);
+      return;
+    }
     setDrawerTab(tab);
   });
 });
 
 craftCloseBtn.addEventListener('click', () => closeCraftDrawer(true));
+
+dialogueCloseX.addEventListener('click', () => closeNpcDialogue(true));
+dialogueOverlay.addEventListener('click', (event) => {
+  if (event.target === dialogueOverlay) closeNpcDialogue(true);
+});
 
 settingsToggle.addEventListener('click', () => {
   if (settingsMenu.hidden) openSettingsMenu();
@@ -998,6 +1154,17 @@ settingsToggle.addEventListener('click', () => {
 });
 
 settingsCloseBtn.addEventListener('click', () => closeSettingsMenu(true));
+controlsHelpBtn.addEventListener('click', () => {
+  controlsHelpBtn.setAttribute('aria-expanded', 'true');
+  openKeybindsModal();
+  controlsHelpBtn.setAttribute('aria-expanded', 'false');
+});
+controlsKeybindsBtn.addEventListener('click', () => openKeybindsModal());
+controlsCloseBtn.addEventListener('click', () => hideControlsPopup());
+keybindsCloseBtn.addEventListener('click', () => closeKeybindsModal(true));
+keybindsOverlay.addEventListener('click', (event) => {
+  if (event.target === keybindsOverlay) closeKeybindsModal(true);
+});
 
 settingsSaveBtn.addEventListener('click', async () => {
   if (!saveManager.isSignedIn) {
@@ -1017,25 +1184,128 @@ settingsSignOutBtn.addEventListener('click', () => {
 function syncSoundUi(): void {
   soundToggleBtn.setAttribute('aria-pressed', String(sfx.enabled));
   soundToggleState.textContent = sfx.enabled ? 'On' : 'Off';
+  syncAudioUi();
 }
+
+const audioMuteBtn = document.getElementById('audio-mute-btn') as HTMLButtonElement | null;
+const audioMixBtn = document.getElementById('audio-mix-btn') as HTMLButtonElement | null;
+const audioPopover = document.getElementById('audio-popover') as HTMLElement | null;
+const audioPopoverClose = document.getElementById('audio-popover-close') as HTMLButtonElement | null;
+const audioMuteWave = document.getElementById('audio-mute-wave');
+const audioMuteSlash = document.getElementById('audio-mute-slash');
+const audioMasterInput = document.getElementById('audio-master') as HTMLInputElement | null;
+const audioMusicInput = document.getElementById('audio-music') as HTMLInputElement | null;
+const audioSfxInput = document.getElementById('audio-sfx') as HTMLInputElement | null;
+const audioMasterVal = document.getElementById('audio-master-val');
+const audioMusicVal = document.getElementById('audio-music-val');
+const audioSfxVal = document.getElementById('audio-sfx-val');
+
+function syncAudioUi(): void {
+  if (audioMuteBtn) {
+    audioMuteBtn.setAttribute('aria-pressed', String(sfx.muted));
+    audioMuteBtn.setAttribute('aria-label', sfx.muted ? 'Unmute audio (M)' : 'Mute audio (M)');
+  }
+  if (audioMuteWave) audioMuteWave.toggleAttribute('hidden', sfx.muted);
+  if (audioMuteSlash) audioMuteSlash.toggleAttribute('hidden', !sfx.muted);
+  const master = Math.round(sfx.masterVolume * 100);
+  const music = Math.round(sfx.musicVolume * 100);
+  const sfxPct = Math.round(sfx.sfxVolume * 100);
+  if (audioMasterInput) audioMasterInput.value = String(master);
+  if (audioMusicInput) audioMusicInput.value = String(music);
+  if (audioSfxInput) audioSfxInput.value = String(sfxPct);
+  if (audioMasterVal) audioMasterVal.textContent = String(master);
+  if (audioMusicVal) audioMusicVal.textContent = String(music);
+  if (audioSfxVal) audioSfxVal.textContent = String(sfxPct);
+}
+
+function toggleAudioMixer(force?: boolean): void {
+  if (!audioMixBtn || !audioPopover) return;
+  const open = force ?? audioPopover.hidden;
+  audioPopover.hidden = !open;
+  audioMixBtn.setAttribute('aria-expanded', String(open));
+  if (open) syncAudioUi();
+}
+
+audioMuteBtn?.addEventListener('click', () => {
+  sfx.toggleMuted();
+  syncAudioUi();
+  if (sfx.enabled) sfx.play('uiClick');
+});
+audioMixBtn?.addEventListener('click', () => {
+  toggleAudioMixer();
+  if (sfx.enabled) sfx.play('uiClick');
+});
+audioPopoverClose?.addEventListener('click', () => toggleAudioMixer(false));
+audioMasterInput?.addEventListener('input', () => {
+  sfx.setVolume('master', Number(audioMasterInput.value) / 100);
+  syncAudioUi();
+});
+audioMusicInput?.addEventListener('input', () => {
+  sfx.setVolume('music', Number(audioMusicInput.value) / 100);
+  syncAudioUi();
+});
+audioSfxInput?.addEventListener('input', () => {
+  sfx.setVolume('sfx', Number(audioSfxInput.value) / 100);
+  syncAudioUi();
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!audioPopover || audioPopover.hidden) return;
+  const target = event.target as Node | null;
+  if (!target) return;
+  if (audioPopover.contains(target) || audioMixBtn?.contains(target)) return;
+  toggleAudioMixer(false);
+});
 
 function syncGraphicsUi(): void {
-  const high = game.graphicsQuality === 'high';
-  graphicsToggleBtn.setAttribute('aria-pressed', String(high));
-  graphicsToggleState.textContent = high ? 'High' : 'Low';
+  const quality = game.graphicsQuality;
+  for (const btn of graphicsPresetButtons) {
+    const on = btn.dataset.graphicsQuality === quality;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
 }
 
-graphicsToggleBtn.addEventListener('click', () => {
-  const next = game.graphicsQuality === 'high' ? 'low' : 'high';
-  game.setGraphicsQuality(next);
-  saveGraphicsQuality(next);
-  syncGraphicsUi();
-});
+for (const btn of graphicsPresetButtons) {
+  btn.addEventListener('click', () => {
+    const quality = btn.dataset.graphicsQuality;
+    if (quality !== 'low' && quality !== 'medium' && quality !== 'ultra') return;
+    game.setGraphicsQuality(quality);
+    saveGraphicsQuality(quality);
+    syncGraphicsUi();
+  });
+}
 
 soundToggleBtn.addEventListener('click', () => {
   sfx.setEnabled(!sfx.enabled);
   syncSoundUi();
   if (sfx.enabled) sfx.play('coin');
+});
+
+function syncDeveloperGpUi(): void {
+  const on = game.isUnlimitedGp();
+  devUnlimitedGpBtn.classList.toggle('on', on);
+  devUnlimitedGpBtn.setAttribute('aria-pressed', String(on));
+  devUnlimitedGpState.textContent = on ? 'On' : 'Off';
+}
+
+devUnlimitedGpBtn.addEventListener('click', () => {
+  game.setUnlimitedGp(!game.isUnlimitedGp());
+  syncDeveloperGpUi();
+});
+devAddGpBtn.addEventListener('click', () => {
+  game.addDeveloperGp(1_000_000);
+  syncDeveloperGpUi();
+});
+devMaxSkillsBtn.addEventListener('click', () => {
+  game.maxAllSkillsDeveloper();
+});
+devTeleportLatticeBtn.addEventListener('click', () => {
+  game.teleportToIronLatticeDeveloper();
+  closeSettingsMenu(true);
+});
+devTeleportEmberwoodBtn.addEventListener('click', () => {
+  game.teleportToEmberwoodDeveloper();
+  closeSettingsMenu(true);
 });
 
 chatToggle.addEventListener('click', () => {
@@ -1066,24 +1336,59 @@ window.addEventListener('keydown', (event) => {
   const typing =
     target instanceof HTMLElement &&
     (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+  if (
+    !event.repeat &&
+    !typing &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    appState.screen === 'game' &&
+    !body.classList.contains('ui-paused')
+  ) {
+    const hotbarMatch = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
+    if (hotbarMatch) {
+      event.preventDefault();
+      triggerHotbarSlot(Number(hotbarMatch[1]) - 1, true);
+      return;
+    }
+  }
   if ((event.code === 'Tab' || event.code === 'KeyI') && !event.repeat && !typing && appState.screen === 'game') {
     event.preventDefault();
     toggleCharacterDrawer();
     return;
   }
-  if (event.code === 'KeyM' && !event.repeat && !typing && appState.screen === 'game') {
+  if (event.code === 'F1' && !event.repeat) {
     event.preventDefault();
-    if (isWorldMapOpen()) closeWorldMap(true);
-    else openWorldMap();
+    const photo = body.classList.toggle('photo-mode');
+    if (appState.screen === 'game') showToast(photo ? 'Photo mode on · press F1 to restore HUD' : 'HUD restored', 1500);
     return;
   }
-  if (event.code === 'KeyC' && !event.repeat && !typing && appState.screen === 'game') {
+  if (event.code === 'KeyM' && !event.repeat && !typing && appState.screen === 'game' && !body.classList.contains('ui-paused')) {
+    event.preventDefault();
+    if (event.shiftKey) {
+      if (isWorldMapOpen()) closeWorldMap(true);
+      else openWorldMap();
+    } else {
+      sfx.toggleMuted();
+      syncAudioUi();
+      showToast(sfx.muted ? 'Audio muted · press M to unmute' : 'Audio on', 1200);
+    }
+    return;
+  }
+  if (event.code === 'KeyV' && !event.repeat && !typing && appState.screen === 'game') {
     event.preventDefault();
     toggleQuickChat();
     return;
   }
   if (event.key !== 'Escape') return;
-  if (!quickChatOverlay.hidden) {
+  closeHotbarPicker();
+  if (!keybindsOverlay.hidden) {
+    event.preventDefault();
+    closeKeybindsModal(true);
+  } else if (!controlsPopup.hidden) {
+    event.preventDefault();
+    hideControlsPopup();
+  } else if (!quickChatOverlay.hidden) {
     event.preventDefault();
     closeQuickChat(true);
   } else if (isWorldMapOpen()) {
@@ -1092,6 +1397,9 @@ window.addEventListener('keydown', (event) => {
   } else if (!settingsMenu.hidden) {
     event.preventDefault();
     closeSettingsMenu(true);
+  } else if (isNpcDialogueOpen()) {
+    event.preventDefault();
+    closeNpcDialogue(true);
   } else if (!craftDrawer.hidden) {
     event.preventDefault();
     closeCraftDrawer(true);
@@ -1168,17 +1476,38 @@ function initialise(): void {
     get online() {
       return appState.online;
     },
+    gltf: {
+      library: () => gltfLibrarySummary(),
+      stats: () => gltfActorStats(),
+      actors: () => gltfActorSnapshot(),
+    },
+    tiled: {
+      summary: () => tiledSummary(),
+      stats: () => getTiledWorldStats(),
+    },
     enterGuestMode,
     enterWorld,
     signOutFlow,
+    /** Builds the editable overworld world.glb (browser download, or POST when uploadUrl is given). */
+    exportWorldGlb: (uploadUrl?: string) =>
+      buildWorldGlb(uploadUrl ? { uploadUrl } : {}).then((result) => result.stats),
     openDrawer: (tab: DrawerTab = 'backpack') => openCraftDrawer(tab),
     closeDrawer: () => closeCraftDrawer(true),
+    openDialogue: (station: StationKind) => openStationDrawer(station),
     openQuickChat,
     closeQuickChat,
   };
   const globals = window as unknown as Record<string, unknown>;
   globals.__waywardReach = debugApi;
   globals.__emberwood = debugApi;
+
+  // Pre-warm every biome shader, shadow program and 1K texture while the
+  // loading screen is still visible so biome transitions never hitch.
+  try {
+    game.prewarmScene();
+  } catch (error) {
+    console.warn('[prewarm] shader prewarm skipped.', error);
+  }
 
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {

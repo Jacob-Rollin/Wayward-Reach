@@ -40,6 +40,7 @@ export const SHIELD_INFO: Record<ShieldTier, ShieldInfo> = {
   iron: { tier: 'iron', label: 'Iron Shield', level: 5, guardReduction: 0.62, parryBonus: 0.07, face: 0x9aa6b2, rim: 0x5f6a74 },
   steel: { tier: 'steel', label: 'Steel Shield', level: 12, guardReduction: 0.72, parryBonus: 0.14, face: 0xdde8f0, rim: 0x8fa6ba },
   mithril: { tier: 'mithril', label: 'Mithril Shield', level: 20, guardReduction: 0.78, parryBonus: 0.18, face: 0x7df3e6, rim: 0x3fb8b0 },
+  titanium: { tier: 'titanium', label: 'Titanium Shield', level: 30, guardReduction: 0.84, parryBonus: 0.24, face: 0xbfd0e0, rim: 0x5c7b94 },
 };
 
 export function shieldName(tier: ShieldTier): string {

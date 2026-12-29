@@ -5,3 +5,7 @@ qa/
 *.log
 .DS_Store
 .wrangler/
+*.blend
+*.fbx
+*.obj
+Preview*

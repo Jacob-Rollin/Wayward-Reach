@@ -3,6 +3,7 @@ import {
   body,
   btnAttack,
   btnBlock,
+  btnDodge,
   btnInteract,
   btnRation,
   joystick,
@@ -167,19 +168,23 @@ export function initTouchControls(inputManager: InputManager): void {
     input.setMode('touch');
     updateJoystick(event);
   });
-  joystick.addEventListener('pointermove', (event) => {
-    if (activeTouchId !== event.pointerId) return;
-    event.preventDefault();
-    updateJoystick(event);
-  });
-  joystick.addEventListener('pointerup', releaseJoystick);
-  joystick.addEventListener('pointercancel', releaseJoystick);
-  joystick.addEventListener('lostpointercapture', releaseJoystick);
+  // Track the joystick finger at window level so movement keeps following it
+  // even if another finger's button press takes pointer capture (iOS Safari).
+  // Only the joystick pointer's own up/cancel ends the drag.
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (activeTouchId === null || event.pointerId !== activeTouchId) return;
+      event.preventDefault();
+      updateJoystick(event);
+    },
+    { capture: true, passive: false },
+  );
+  window.addEventListener('pointerup', (event) => releaseJoystick(event), true);
+  window.addEventListener('pointercancel', (event) => releaseJoystick(event), true);
   joystick.addEventListener('contextmenu', (event) => event.preventDefault());
 
-  // A cancelled touch, a window switch, or a hidden tab must never leave
-  // movement stuck after a finger is lifted or a modal opens.
-  window.addEventListener('touchcancel', () => resetJoystickState(), { passive: true });
+  // A window switch or a hidden tab must never leave movement stuck.
   window.addEventListener('blur', () => resetJoystickState());
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetJoystickState();
@@ -188,6 +193,7 @@ export function initTouchControls(inputManager: InputManager): void {
   bindTouchAction(btnAttack, () => input.triggerAttack());
   bindTouchAction(btnInteract, () => input.triggerInteract());
   bindTouchAction(btnRation, () => input.triggerRation());
+  bindTouchAction(btnDodge, () => input.triggerDodge());
 
   // BLOCK: hold to guard, tap to open the parry window.
   btnBlock.addEventListener('pointerdown', (event) => {

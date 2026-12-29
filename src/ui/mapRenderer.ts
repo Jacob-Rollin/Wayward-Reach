@@ -8,11 +8,17 @@ import {
   STATIONS,
   VILLAGE_BUILDINGS,
   VILLAGE_CENTER,
+  VILLAGE_WELL,
   WILDERNESS_CENTER,
   WILDERNESS_RADIUS,
   type RoadKind,
 } from '../game/config';
 import type { Game } from '../game/Game';
+import { drawTiledMapIcons, drawTiledMapOverlay } from '../world/tiled/tiledMapOverlay';
+import { getOverworldMap, getTiledObjects, type TiledMap } from '../world/tiled/tiledMaps';
+import { OVERWORLD_LABELS } from '../world/tiled/mapLabels';
+import { dungeonIdAtX, type DungeonId } from '../game/dungeons';
+import { ROBOT_BOUNDS } from '../game/robotLayout';
 import {
   BRIDGES,
   RIVER_SAMPLES,
@@ -31,12 +37,18 @@ export interface MapSnapshot {
   player: { x: number; z: number; facing: number };
   cameraYaw: number;
   inWilderness: boolean;
+  /** True while the hero is inside one of the instanced underground dungeons (x >= 1000). */
+  inDungeon: boolean;
+  /** True while the hero is inside The Iron Lattice robot sub-realm (x 5000..5280). */
+  inIronLattice: boolean;
+  /** Which dungeon the hero is inside, or null in the overworld. */
+  dungeonId: DungeonId | null;
   trees: Array<{ x: number; z: number; depleted: boolean }>;
   rocks: Array<{ x: number; z: number; depleted: boolean; oreTier: string }>;
-  fish: Array<{ x: number; z: number; depleted: boolean }>;
   enemies: Array<{ x: number; z: number }>;
   bosses: Array<{ x: number; z: number }>;
   remotes: Array<{ x: number; z: number; inWilderness: boolean }>;
+  trackedQuest: { x: number; z: number; label: string; name: string; ready: boolean; started: boolean } | null;
 }
 
 export const MAP_WATER_DEEP = '#143c4c';
@@ -61,7 +73,9 @@ const VILLAGE_ROOF: Record<string, string> = {
 
 const FACTION_ROOF: Record<string, string> = {
   dwarfHall: '#8a846d',
-  dwarfStore: '#748b97',
+  dwarfBank: '#748b97',
+  dwarfProvision: '#9a7e5e',
+  dwarfWorkshop: '#7e8f9a',
   treehouse: '#6f5132',
   tent: '#967152',
   slayerTent: '#704b5b',
@@ -108,12 +122,15 @@ const snapshotPool: MapSnapshot = {
   player: { x: 0, z: 0, facing: 0 },
   cameraYaw: 0,
   inWilderness: false,
+  inDungeon: false,
+  inIronLattice: false,
+  dungeonId: null,
   trees: [],
   rocks: [],
-  fish: [],
   enemies: [],
   bosses: [],
   remotes: [],
+  trackedQuest: null,
 };
 
 /** Collects live map markers into one reused snapshot (zero per-frame allocations). */
@@ -127,6 +144,14 @@ export function collectMapSnapshot(game: Game): MapSnapshot {
   dst.player.facing = game.playerFacing;
   dst.cameraYaw = camera.yaw;
   dst.inWilderness = game.inWilderness;
+  dst.inDungeon = (pos.x >= 2000 && pos.x < 5000) || (pos.x >= 6000 && pos.x < 7000);
+  dst.inIronLattice =
+    !dst.inDungeon &&
+    pos.x >= ROBOT_BOUNDS.minX &&
+    pos.x <= ROBOT_BOUNDS.maxX &&
+    pos.z >= ROBOT_BOUNDS.minZ &&
+    pos.z <= ROBOT_BOUNDS.maxZ;
+  dst.dungeonId = dst.inDungeon ? dungeonIdAtX(pos.x) : null;
 
   const trees = dst.trees;
   trees.length = world.trees.length;
@@ -148,16 +173,6 @@ export function collectMapSnapshot(game: Game): MapSnapshot {
     entry.z = node.z;
     entry.depleted = node.depleted;
     entry.oreTier = node.oreTier;
-  }
-  const fish = dst.fish;
-  fish.length = world.fishingSpots.length;
-  for (let i = 0; i < fish.length; i++) {
-    const node = world.fishingSpots[i];
-    let entry = fish[i];
-    if (!entry) fish[i] = entry = { x: 0, z: 0, depleted: false };
-    entry.x = node.x;
-    entry.z = node.z;
-    entry.depleted = node.depleted;
   }
   const enemies = dst.enemies;
   let enemyCount = 0;
@@ -192,6 +207,18 @@ export function collectMapSnapshot(game: Game): MapSnapshot {
     remoteCount++;
   }
   remotes.length = remoteCount;
+  const target = game.trackedQuestTarget;
+  if (target) {
+    if (!dst.trackedQuest) dst.trackedQuest = { x: 0, z: 0, label: '', name: '', ready: false, started: true };
+    dst.trackedQuest.x = target.x;
+    dst.trackedQuest.z = target.z;
+    dst.trackedQuest.label = target.label;
+    dst.trackedQuest.name = target.name;
+    dst.trackedQuest.ready = target.ready;
+    dst.trackedQuest.started = target.started;
+  } else {
+    dst.trackedQuest = null;
+  }
   return dst;
 }
 
@@ -228,17 +255,25 @@ function getLandCache(): HTMLCanvasElement | null {
   return canvas;
 }
 
-let riverOuterPath: Array<{ x: number; z: number }> | null = null;
-let riverWaterPath: Array<{ x: number; z: number }> | null = null;
-let riverGlintPath: Array<{ x: number; z: number }> | null = null;
+type RiverPolygon = Array<{ x: number; z: number }>;
+let riverOuterPath: RiverPolygon[] | null = null;
+let riverWaterPath: RiverPolygon[] | null = null;
+let riverGlintPath: RiverPolygon[] | null = null;
 
-function buildRiverPath(expand: number): Array<{ x: number; z: number }> {
-  const left: Array<{ x: number; z: number }> = [];
-  const right: Array<{ x: number; z: number }> = [];
+function buildRiverPath(expand: number): RiverPolygon[] {
+  const polygons: RiverPolygon[] = [];
+  let left: Array<{ x: number; z: number }> = [];
+  let right: Array<{ x: number; z: number }> = [];
+  const finish = (): void => {
+    if (left.length > 1) polygons.push([...left, ...right.reverse()]);
+    left = [];
+    right = [];
+  };
   for (let i = 0; i < RIVER_SAMPLES.length; i++) {
     const point = RIVER_SAMPLES[i];
-    const prev = RIVER_SAMPLES[Math.max(0, i - 1)];
-    const next = RIVER_SAMPLES[Math.min(RIVER_SAMPLES.length - 1, i + 1)];
+    if (i > 0 && RIVER_SAMPLES[i - 1].branch !== point.branch) finish();
+    const prev = i > 0 && RIVER_SAMPLES[i - 1].branch === point.branch ? RIVER_SAMPLES[i - 1] : point;
+    const next = i + 1 < RIVER_SAMPLES.length && RIVER_SAMPLES[i + 1].branch === point.branch ? RIVER_SAMPLES[i + 1] : point;
     let tx = next.x - prev.x;
     let tz = next.z - prev.z;
     const len = Math.hypot(tx, tz) || 1;
@@ -250,7 +285,8 @@ function buildRiverPath(expand: number): Array<{ x: number; z: number }> {
     left.push({ x: point.x + nx * w, z: point.z + nz * w });
     right.push({ x: point.x - nx * w, z: point.z - nz * w });
   }
-  return [...left, ...right.reverse()];
+  finish();
+  return polygons;
 }
 
 function fillPolygon(ctx: CanvasRenderingContext2D, points: Array<{ x: number; z: number }>, fill: string, stroke?: string, lineWidth = 0.4): void {
@@ -345,9 +381,9 @@ function drawRiver(ctx: CanvasRenderingContext2D): void {
   const water = riverWaterPath;
   const glint = riverGlintPath;
   ctx.save();
-  fillPolygon(ctx, outer, 'rgba(86, 78, 56, 0.5)');
-  fillPolygon(ctx, water, '#2a6f87', 'rgba(170, 228, 232, 0.4)', 0.42);
-  fillPolygon(ctx, glint, 'rgba(127, 210, 223, 0.2)');
+  for (const poly of outer) fillPolygon(ctx, poly, 'rgba(86, 78, 56, 0.5)');
+  for (const poly of water) fillPolygon(ctx, poly, '#2a6f87', 'rgba(170, 228, 232, 0.4)', 0.42);
+  for (const poly of glint) fillPolygon(ctx, poly, 'rgba(127, 210, 223, 0.2)');
   ctx.restore();
 }
 
@@ -375,12 +411,12 @@ function strokePolyline(ctx: CanvasRenderingContext2D, points: Array<{ x: number
   }
 }
 
-function drawBuilding(ctx: CanvasRenderingContext2D, x: number, z: number, radius: number, rotation: number, color: string): void {
+function drawBuilding(ctx: CanvasRenderingContext2D, x: number, z: number, radius: number, rotation: number, color: string, width?: number, depth?: number): void {
   ctx.save();
   ctx.translate(x, z);
   ctx.rotate(rotation);
-  const w = radius * 1.86;
-  const d = radius * 1.46;
+  const w = width ?? radius * 1.86;
+  const d = depth ?? radius * 1.46;
   roundedRectPath(ctx, -w / 2 + 0.35, -d / 2 + 0.45, w, d, radius * 0.3);
   ctx.fillStyle = 'rgba(8, 14, 12, 0.34)';
   ctx.fill();
@@ -536,9 +572,24 @@ export function drawMapTerrain(ctx: CanvasRenderingContext2D, mode: 'radar' | 'w
     ctx.restore();
   }
 
-  // Building footprints.
+  // Village well beside the campfire.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(VILLAGE_WELL.x, VILLAGE_WELL.z, 1.05, 0, Math.PI * 2);
+  ctx.fillStyle = '#8b9096';
+  ctx.fill();
+  ctx.lineWidth = 0.4;
+  ctx.strokeStyle = '#3c4348';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(VILLAGE_WELL.x, VILLAGE_WELL.z, 0.58, 0, Math.PI * 2);
+  ctx.fillStyle = '#2a6f87';
+  ctx.fill();
+  ctx.restore();
+
+  // Building footprints (walk-in buildings use their real width x depth).
   for (const building of VILLAGE_BUILDINGS) {
-    drawBuilding(ctx, building.x, building.z, building.radius, building.rotation, VILLAGE_ROOF[building.id] ?? '#8a6b4a');
+    drawBuilding(ctx, building.x, building.z, building.radius, building.rotation, VILLAGE_ROOF[building.id] ?? '#8a6b4a', building.width, building.depth);
   }
   for (const building of FACTION_BUILDINGS) {
     drawBuilding(
@@ -548,8 +599,13 @@ export function drawMapTerrain(ctx: CanvasRenderingContext2D, mode: 'radar' | 'w
       building.radius,
       building.rotation,
       FACTION_ROOF[building.kind] ?? (building.faction === 'dwarf' ? '#8a846d' : '#7e603b'),
+      building.width,
+      building.depth,
     );
   }
+
+  // Authored Tiled map edits (cells that differ from the generated baseline).
+  drawTiledMapOverlay(ctx);
 }
 
 function drawDot(
@@ -591,12 +647,16 @@ function passesCull(p: MapPoint, cull?: { x: number; y: number; r: number }): bo
   return dx * dx + dy * dy <= cull.r * cull.r;
 }
 
-type MapIconKind = 'anvil' | 'flame' | 'coin' | 'chest' | 'bow' | 'fish' | 'skull' | 'star';
+type MapIconKind = 'anvil' | 'flame' | 'coin' | 'chest' | 'bow' | 'fish' | 'skull' | 'star' | 'cave' | 'portal' | 'tower';
+
+/** Old Watchtower Ruins landmark shared by the World Map and Mini-Map. */
+export const OLD_WATCHTOWER_LANDMARK = { x: 8, z: -125, name: 'Old Watchtower Ruins' } as const;
 
 function stationIconFor(id: string): MapIconKind {
   switch (id) {
     case 'anvil':
     case 'dwarf_anvil':
+    case 'waystation_anvil':
       return 'anvil';
     case 'furnace':
     case 'smelter':
@@ -605,20 +665,117 @@ function stationIconFor(id: string): MapIconKind {
     case 'campfire':
     case 'campfire_dwarf':
     case 'campfire_ranger':
+    case 'campfire_trailhead':
+    case 'campfire_waystation':
+    case 'pike_campfire':
+    case 'trailhead_hearth':
+    case 'waystation_furnace':
       return 'flame';
     case 'store':
     case 'quartermaster':
+    case 'mastery_vendor':
+    case 'trailhead_keeper':
+    case 'waystation_smith':
       return 'coin';
     case 'bank':
     case 'bank_dwarf':
+    case 'trailhead_bank':
+    case 'iron_bank_chest':
       return 'chest';
+    case 'fisherman_pike':
+      return 'fish';
     case 'fletching':
+    case 'trailhead_fletching':
       return 'bow';
     case 'slayer':
       return 'skull';
+    case 'enter_dwarven':
+    case 'enter_shadow':
+    case 'enter_goblin':
+    case 'exit_dwarven':
+    case 'exit_shadow':
+    case 'exit_goblin':
+      return 'cave';
+    case 'enter_caldera':
+    case 'exit_caldera':
+    case 'enter_robot_core_vault':
+    case 'exit_robot_core_vault':
+      return 'portal';
+    case 'enter_robot_bunker':
+    case 'exit_robot_bunker':
+    case 'enter_robot_coolant':
+    case 'exit_robot_coolant':
+      return 'cave';
+    case 'robot_chest':
+    case 'plasma_node':
+    case 'overclocked_node':
+      return 'chest';
+    case 'relic_altar':
+    case 'guild_gate':
+    case 'shortcut_gate':
+    case 'altar':
+    case 'quests':
+    case 'bounty':
+    case 'astral_lyra':
+    case 'prospector_durnik':
+      return 'star';
     default:
       return 'star';
   }
+}
+
+/** Stone cave mouth with timber lintel and a dark tunnel arch. */
+function drawCaveGlyph(ctx: CanvasRenderingContext2D, r: number): void {
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = '#9d968a';
+  ctx.strokeStyle = '#17110b';
+  ctx.lineWidth = Math.max(1, r * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(-0.62 * r, 0.5 * r);
+  ctx.quadraticCurveTo(-0.58 * r, -0.48 * r, 0, -0.56 * r);
+  ctx.quadraticCurveTo(0.58 * r, -0.48 * r, 0.62 * r, 0.5 * r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0c0b0a';
+  ctx.beginPath();
+  ctx.moveTo(-0.34 * r, 0.5 * r);
+  ctx.quadraticCurveTo(-0.32 * r, -0.18 * r, 0, -0.3 * r);
+  ctx.quadraticCurveTo(0.32 * r, -0.18 * r, 0.34 * r, 0.5 * r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#6f5333';
+  ctx.lineWidth = Math.max(1.1, r * 0.13);
+  ctx.beginPath();
+  ctx.moveTo(-0.5 * r, 0.12 * r);
+  ctx.lineTo(0.5 * r, 0.12 * r);
+  ctx.stroke();
+  ctx.fillStyle = '#ffb65a';
+  ctx.beginPath();
+  ctx.arc(0, 0.3 * r, r * 0.085, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Glowing volcanic portal ring with a bright core. */
+function drawPortalGlyph(ctx: CanvasRenderingContext2D, r: number): void {
+  ctx.lineWidth = Math.max(1.4, r * 0.17);
+  ctx.strokeStyle = '#ff7a3a';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 0.42 * r, 0.6 * r, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd36e';
+  ctx.lineWidth = Math.max(1, r * 0.09);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 0.25 * r, 0.4 * r, 0.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ff5a2a';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 0.15 * r, 0.3 * r, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff0b8';
+  ctx.beginPath();
+  ctx.arc(0, -0.02 * r, r * 0.07, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawAnvilGlyph(ctx: CanvasRenderingContext2D, r: number): void {
@@ -800,6 +957,49 @@ function drawSkullGlyph(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.stroke();
 }
 
+/** Weathered stone watchtower with broken crenellated battlements. */
+function drawTowerGlyph(ctx: CanvasRenderingContext2D, r: number): void {
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#17110b';
+  ctx.lineWidth = Math.max(1, r * 0.12);
+  // Tower shaft with tapered base.
+  ctx.fillStyle = '#c7c0ad';
+  ctx.beginPath();
+  ctx.moveTo(-0.46 * r, 0.58 * r);
+  ctx.lineTo(-0.36 * r, -0.34 * r);
+  ctx.lineTo(-0.52 * r, -0.34 * r);
+  ctx.lineTo(-0.52 * r, -0.58 * r);
+  ctx.lineTo(-0.32 * r, -0.58 * r);
+  ctx.lineTo(-0.32 * r, -0.46 * r);
+  ctx.lineTo(-0.14 * r, -0.46 * r);
+  ctx.lineTo(-0.14 * r, -0.58 * r);
+  ctx.lineTo(0.06 * r, -0.58 * r);
+  ctx.lineTo(0.06 * r, -0.46 * r);
+  ctx.lineTo(0.24 * r, -0.46 * r);
+  ctx.lineTo(0.24 * r, -0.58 * r);
+  ctx.lineTo(0.44 * r, -0.58 * r);
+  ctx.lineTo(0.44 * r, -0.34 * r);
+  ctx.lineTo(0.32 * r, -0.34 * r);
+  ctx.lineTo(0.42 * r, 0.58 * r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Shaded stone blocks.
+  ctx.fillStyle = '#8f897a';
+  ctx.fillRect(-0.3 * r, -0.18 * r, 0.2 * r, 0.16 * r);
+  ctx.fillRect(0.08 * r, 0.06 * r, 0.22 * r, 0.16 * r);
+  ctx.fillRect(-0.34 * r, 0.28 * r, 0.24 * r, 0.14 * r);
+  // Arched doorway.
+  ctx.fillStyle = '#1a140e';
+  ctx.beginPath();
+  ctx.moveTo(-0.12 * r, 0.58 * r);
+  ctx.lineTo(-0.12 * r, 0.22 * r);
+  ctx.quadraticCurveTo(0, 0.02 * r, 0.12 * r, 0.22 * r);
+  ctx.lineTo(0.12 * r, 0.58 * r);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function drawStarGlyph(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.fillStyle = '#ffe06a';
   ctx.strokeStyle = '#5d3c0c';
@@ -848,6 +1048,15 @@ function drawIconGlyph(ctx: CanvasRenderingContext2D, r: number, icon: MapIconKi
     case 'star':
       drawStarGlyph(ctx, r);
       break;
+    case 'cave':
+      drawCaveGlyph(ctx, r);
+      break;
+    case 'portal':
+      drawPortalGlyph(ctx, r);
+      break;
+    case 'tower':
+      drawTowerGlyph(ctx, r);
+      break;
   }
 }
 
@@ -858,10 +1067,32 @@ function drawMapIcon(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.translate(x, y);
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.fillStyle = icon === 'skull' ? '#34131a' : icon === 'fish' ? '#0d2c31' : '#20170f';
+  ctx.fillStyle =
+    icon === 'skull'
+      ? '#34131a'
+      : icon === 'fish'
+        ? '#0d2c31'
+        : icon === 'cave'
+          ? '#1c1a17'
+          : icon === 'portal'
+            ? '#30120c'
+            : icon === 'tower'
+              ? '#1d1c18'
+              : '#20170f';
   ctx.fill();
   ctx.lineWidth = Math.max(1, r * 0.16);
-  ctx.strokeStyle = icon === 'skull' ? '#ff8f82' : icon === 'fish' ? '#8fe8e0' : '#f2d086';
+  ctx.strokeStyle =
+    icon === 'skull'
+      ? '#ff8f82'
+      : icon === 'fish'
+        ? '#8fe8e0'
+        : icon === 'cave'
+          ? '#b9b3a4'
+          : icon === 'portal'
+            ? '#ff9d5c'
+            : icon === 'tower'
+              ? '#d8d2c0'
+              : '#f2d086';
   ctx.stroke();
   // Subtle inner highlight rim.
   ctx.beginPath();
@@ -903,17 +1134,11 @@ export function drawMapMarkers(
     drawDot(ctx, p.x, p.y, rockRadius, color, '#14201d', outline);
   }
 
-  // Fishing spots along the river and pond: fish badge icons.
-  const fishIconRadius = detail === 'radar' ? 7.4 : 5.2;
-  for (const fish of snapshot.fish) {
-    const p = project(fish.x, fish.z);
-    if (!passesCull(p, cull)) continue;
-    drawMapIcon(ctx, p.x, p.y, fishIconRadius, 'fish', fish.depleted ? 0.42 : 1);
-  }
-
   // Crafting stations, shops, banks, quest NPCs and the altar: distinct icons.
   const stationRadius = detail === 'radar' ? 9.4 : 6.3;
   for (const station of STATIONS) {
+    // Dungeon-only stations sit far outside the overworld map.
+    if (station.x < -MAP_HALF - 6 || station.x > MAP_HALF + 6 || station.z < -MAP_HALF - 6 || station.z > MAP_HALF + 6) continue;
     const p = project(station.x, station.z);
     if (!passesCull(p, cull)) continue;
     drawMapIcon(ctx, p.x, p.y, stationRadius, stationIconFor(station.id));
@@ -926,12 +1151,18 @@ export function drawMapMarkers(
     drawDot(ctx, p.x, p.y, detail === 'radar' ? 4.1 : 2.6, '#ff6b5c', '#320d0d', outline);
   }
 
-  // Bosses: skull icon with a red rim.
+  // Bosses: skull icon with a red rim (dungeon bosses show only inside their dungeon view).
   const bossRadius = detail === 'radar' ? 11.2 : 8.0;
   for (const boss of snapshot.bosses) {
+    if (boss.x > MAP_HALF + 6) continue;
     const p = project(boss.x, boss.z);
     if (!passesCull(p, cull)) continue;
     drawMapIcon(ctx, p.x, p.y, bossRadius, 'skull');
+  }
+
+  // Tracked quest giver: gold waypoint beacon (clamped to the radar rim when out of range).
+  if (snapshot.trackedQuest) {
+    drawTrackedQuestMarker(ctx, snapshot.trackedQuest, project, detail, cull);
   }
 
   // Co-op teammates: cyan dots with a red ring in the Wilderness.
@@ -949,6 +1180,17 @@ export function drawMapMarkers(
       ctx.lineWidth = 1.4;
       ctx.strokeStyle = '#ff6b6b';
       ctx.stroke();
+    }
+  }
+
+  // Added Tiled tile types (gates, NPCs, trial obelisk, deep fishing, new resources).
+  drawTiledMapIcons(ctx, project, detail, cull);
+
+  // Old Watchtower Ruins landmark badge (drawn last so it stays readable).
+  {
+    const p = project(OLD_WATCHTOWER_LANDMARK.x, OLD_WATCHTOWER_LANDMARK.z);
+    if (passesCull(p, cull)) {
+      drawMapIcon(ctx, p.x, p.y, detail === 'radar' ? 10.6 : 7.1, 'tower');
     }
   }
 }
@@ -983,6 +1225,172 @@ export function drawPlayerArrow(
   ctx.strokeStyle = '#0d1a14';
   ctx.stroke();
   ctx.restore();
+}
+
+export type TrackedQuestTarget = { x: number; z: number; label: string; name: string; ready: boolean; started: boolean };
+
+function resolveTrackedPosition(
+  target: TrackedQuestTarget,
+  project: MapProject,
+  detail: 'radar' | 'world',
+  cull?: { x: number; y: number; r: number },
+): { x: number; y: number; angle: number; edgeArrow: boolean; radius: number } {
+  const projected = project(target.x, target.z);
+  let x = projected.x;
+  let y = projected.y;
+  let edgeArrow = false;
+  let angle = 0;
+  if (detail === 'radar' && cull) {
+    const dx = x - cull.x;
+    const dy = y - cull.y;
+    const distance = Math.hypot(dx, dy);
+    const maxR = Math.max(8, cull.r - 12);
+    if (distance > maxR) {
+      const scale = maxR / Math.max(1, distance);
+      x = cull.x + dx * scale;
+      y = cull.y + dy * scale;
+      angle = Math.atan2(dy, dx);
+      edgeArrow = true;
+    }
+  }
+  return { x, y, angle, edgeArrow, radius: detail === 'radar' ? 10 : 11 };
+}
+
+/** Screen-space box of the tracked quest pill, 24px above the gold star marker. */
+export function trackedQuestPillBox(
+  target: TrackedQuestTarget,
+  project: MapProject,
+  detail: 'radar' | 'world',
+  cull?: { x: number; y: number; r: number },
+): MapRectAvoid {
+  const pos = resolveTrackedPosition(target, project, detail, cull);
+  const label = `${target.started === false ? 'Quest Lead' : 'Tracked'}: ${target.label}`;
+  const fontSize = detail === 'radar' ? 10 : 12;
+  const w = Math.max(detail === 'radar' ? 74 : 104, Math.ceil(label.length * fontSize * 0.6) + 22);
+  const h = detail === 'radar' ? 20 : 24;
+  let cx = pos.x;
+  let cy = pos.y - pos.radius - 24 - h / 2;
+  if (detail === 'radar' && cull) {
+    const minX = cull.x - cull.r + w / 2 + 2;
+    const maxX = cull.x + cull.r - w / 2 - 2;
+    const minY = cull.y - cull.r + h / 2 + 2;
+    const maxY = cull.y + cull.r - h / 2 - 2;
+    cx = Math.min(maxX, Math.max(minX, cx));
+    cy = Math.min(maxY, Math.max(minY, cy));
+  }
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+}
+
+/** Top-layer tracked quest pill: dark backing + gold border, 24px above the star. */
+export function drawTrackedQuestLabel(
+  ctx: CanvasRenderingContext2D,
+  target: TrackedQuestTarget,
+  project: MapProject,
+  detail: 'radar' | 'world',
+  cull?: { x: number; y: number; r: number },
+): void {
+  const box = trackedQuestPillBox(target, project, detail, cull);
+  const label = `${target.started === false ? 'Quest Lead' : 'Tracked'}: ${target.label}`;
+  const fontSize = detail === 'radar' ? 10 : 12;
+  const r = Math.min(6, box.h / 2);
+  const x = box.x;
+  const y = box.y;
+  const w = box.w;
+  const h = box.h;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(18, 14, 8, 0.94)';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = target.ready ? '#b8f5a0' : '#d8b15e';
+  ctx.stroke();
+  ctx.font = `800 ${fontSize}px 'Avenir Next', 'Segoe UI', system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = target.ready ? '#c8ffb4' : '#ffe6a6';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
+  ctx.restore();
+}
+
+/** Gold star waypoint for the tracked quest giver on both the radar and world map. */
+function drawTrackedQuestMarker(
+  ctx: CanvasRenderingContext2D,
+  target: TrackedQuestTarget,
+  project: MapProject,
+  detail: 'radar' | 'world',
+  cull?: { x: number; y: number; r: number },
+): void {
+  const pos = resolveTrackedPosition(target, project, detail, cull);
+  const { x, y, radius } = pos;
+  let edgeArrow = pos.edgeArrow;
+  let angle = pos.angle;
+  const color = target.ready ? '#b8f5a0' : '#ffd36e';
+  ctx.save();
+  // Soft halo plus dotted outer ring so the waypoint stands out from station icons.
+  ctx.beginPath();
+  ctx.arc(x, y, radius + 4, 0, Math.PI * 2);
+  ctx.fillStyle = target.ready ? 'rgba(150, 240, 150, 0.22)' : 'rgba(255, 207, 102, 0.24)';
+  ctx.fill();
+  ctx.setLineDash([3, 3]);
+  ctx.lineWidth = detail === 'radar' ? 2 : 1.8;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (edgeArrow) {
+    // Point toward the giver when they sit outside the radar range.
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(radius + 9, 0);
+    ctx.lineTo(radius + 3, -4.6);
+    ctx.lineTo(radius + 3, 4.6);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#241708';
+    ctx.lineWidth = 1.4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.rotate(-angle);
+    ctx.translate(-x, -y);
+  }
+  // Dark medallion and crisp gold star.
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = '#241a0b';
+  ctx.fill();
+  ctx.lineWidth = detail === 'radar' ? 2.2 : 2;
+  ctx.strokeStyle = '#fff2c8';
+  ctx.stroke();
+  ctx.beginPath();
+  const points = 5;
+  const outer = radius * 0.78;
+  const inner = radius * 0.34;
+  for (let i = 0; i < points * 2; i++) {
+    const r = i % 2 === 0 ? outer : inner;
+    const a = -Math.PI / 2 + (i * Math.PI) / points;
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#4a3211';
+  ctx.stroke();
+  ctx.restore();
+  // The mini-map and world map draw the pill on their own top layer above labels.
 }
 
 function drawSkullBadge(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
@@ -1068,67 +1476,274 @@ export interface WorldLabel {
   dy: number;
   size: number;
   tone: 'region' | 'village' | 'camp' | 'wild';
+  priority?: number;
 }
 
-/** Region and village labels for the full-screen world map. */
-const label = (text: string, x: number, z: number, dx: number, dy: number, size: number, tone: WorldLabel['tone']): WorldLabel => ({
-  text,
-  x,
-  z,
-  dx,
-  dy,
-  size,
-  tone,
-});
+/** Region, village and landmark labels for the full-screen world map (World & Dungeon Atlas layout). */
+/** Guarantees the Old Watchtower Ruins label sits at (8,-125) with top label priority. */
+function normalizeWatchtowerLabel(labels: WorldLabel[]): WorldLabel[] {
+  const index = labels.findIndex((entry) => entry.text === 'Old Watchtower Ruins');
+  if (index >= 0) {
+    const current = labels[index];
+    if (current.x === OLD_WATCHTOWER_LANDMARK.x && current.z === OLD_WATCHTOWER_LANDMARK.z && (current.priority ?? 0) >= 4) return labels;
+    const copy = labels.slice();
+    copy[index] = {
+      ...current,
+      x: OLD_WATCHTOWER_LANDMARK.x,
+      z: OLD_WATCHTOWER_LANDMARK.z,
+      dx: 0,
+      dy: -12,
+      size: Math.max(current.size, 10),
+      tone: 'camp',
+      priority: Math.max(current.priority ?? 0, 4),
+    };
+    return copy;
+  }
+  return [
+    ...labels,
+    { text: 'Old Watchtower Ruins', x: OLD_WATCHTOWER_LANDMARK.x, z: OLD_WATCHTOWER_LANDMARK.z, dx: 0, dy: -12, size: 10, tone: 'camp' as const, priority: 4 },
+  ];
+}
 
-export const WORLD_LABELS: WorldLabel[] = [
-  label('Emberwood Village', 0, 64, 0, 36, 14, 'village'),
-  label('Fishing Pond', -28, 108, -16, 18, 10.5, 'camp'),
-  label('Whispering Woods', -92, 34, -4, -20, 13.5, 'region'),
-  label('Sylvan Ranger Camp', -84, 20, -18, -23, 10.5, 'camp'),
-  label('Ironridge Quarry', 102, 14, 2, -18, 13.5, 'region'),
-  label('Highland Dwarf Outpost', 100, 46, 6, -4, 10.5, 'camp'),
-  label('Goblin Outpost', -80, -62, 0, -26, 13.5, 'region'),
-  label('Murkwater Fen', 86, 102, 18, 29, 13.5, 'region'),
-  label('Scorched Summit', -38, -108, 0, -26, 13.5, 'region'),
-  label('Ashlands Wilderness', 86, -96, -18, -8, 13, 'wild'),
-  label('Livestock Pasture', 6, 2, 0, 6, 11, 'camp'),
-  label('Prayer Altar', -8, -32.2, 0, -16, 10.5, 'camp'),
-  label('Skill Guild Yard', 28, 70, 34, -10, 9.5, 'camp'),
-];
+/** Default labels (used when no Tiled map is loaded). */
+export const WORLD_LABELS: WorldLabel[] = normalizeWatchtowerLabel(OVERWORLD_LABELS.map((entry) => ({
+  text: entry.text,
+  x: entry.x,
+  z: entry.z,
+  dx: entry.dx,
+  dy: entry.dy,
+  size: entry.size,
+  tone: entry.tone,
+  priority: entry.priority ?? 0,
+})));
 
-const LABEL_COLORS: Record<WorldLabel['tone'], string> = {
+const LABEL_TONES = new Set<WorldLabel['tone']>(['region', 'village', 'camp', 'wild']);
+const tiledLabelCache = new WeakMap<TiledMap, WorldLabel[]>();
+
+/** Labels read from the overworld Tiled `Labels` object layer (falls back to WORLD_LABELS). */
+function labelsForMap(map: TiledMap): WorldLabel[] {
+  const cached = tiledLabelCache.get(map);
+  if (cached) return cached;
+  const objects = getTiledObjects(map, 'Labels');
+  const labels: WorldLabel[] = [];
+  for (const object of objects) {
+    const text = object.name.trim();
+    if (!text) continue;
+    const rawTone = typeof object.properties.tone === 'string' ? object.properties.tone : object.type;
+    const tone: WorldLabel['tone'] = LABEL_TONES.has(rawTone as WorldLabel['tone']) ? (rawTone as WorldLabel['tone']) : 'camp';
+    const size = Number(object.properties.size);
+    const dx = Number(object.properties.dx);
+    const dy = Number(object.properties.dy);
+    const priority = Number(object.properties.priority);
+    labels.push({
+      text,
+      x: object.worldX,
+      z: object.worldZ,
+      dx: Number.isFinite(dx) ? dx : 0,
+      dy: Number.isFinite(dy) ? dy : 0,
+      size: Number.isFinite(size) && size > 0 ? size : 10.5,
+      tone,
+      priority: Number.isFinite(priority) ? priority : 0,
+    });
+  }
+  const result = labels.length > 0 ? normalizeWatchtowerLabel(labels) : WORLD_LABELS;
+  tiledLabelCache.set(map, result);
+  return result;
+}
+
+/** Region and landmark labels for the World Map and Mini-Map (from Tiled Labels). */
+export function getWorldLabels(): WorldLabel[] {
+  const map = getOverworldMap();
+  return map ? labelsForMap(map) : WORLD_LABELS;
+}
+
+export const LABEL_COLORS: Record<WorldLabel['tone'], string> = {
   region: '#fff2d8',
   village: '#ffe2a0',
   camp: '#d9ead2',
   wild: '#ffc0b6',
 };
 
-/** Draws clear place labels in screen pixels over the full map. */
+export interface MapRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface MapRectAvoid {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface PlacedLabel {
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  weight: number;
+  family: string;
+  tone: WorldLabel['tone'];
+}
+
+interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function toneRank(tone: WorldLabel['tone']): number {
+  if (tone === 'region' || tone === 'wild') return 0;
+  if (tone === 'village') return 1;
+  return 2;
+}
+
+function boxesOverlap(a: LabelBox, b: LabelBox, pad: number): boolean {
+  return (
+    a.x - pad < b.x + b.w &&
+    a.x + a.w + pad > b.x &&
+    a.y - pad < b.y + b.h &&
+    a.y + a.h + pad > b.y
+  );
+}
+
+function clampValue(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
+let labelCacheKey = '';
+let labelCache: PlacedLabel[] = [];
+
+function layoutWorldLabels(
+  ctx: CanvasRenderingContext2D,
+  project: MapProject,
+  fontScale: number,
+  mapRect: MapRect,
+  avoid: MapRectAvoid[],
+  labels: WorldLabel[],
+): PlacedLabel[] {
+  const inset = 24;
+  const bounds: MapRect = {
+    left: mapRect.left + inset,
+    top: mapRect.top + inset,
+    right: mapRect.right - inset,
+    bottom: mapRect.bottom - inset,
+  };
+  const order = labels.map((entry, index) => ({ entry, index })).sort(
+    (a, b) =>
+      (b.entry.priority ?? 0) - (a.entry.priority ?? 0) ||
+      toneRank(a.entry.tone) - toneRank(b.entry.tone) ||
+      b.entry.size - a.entry.size ||
+      a.index - b.index,
+  );
+  const placed: PlacedLabel[] = [];
+  const boxes: LabelBox[] = avoid.map((rect) => ({ x: rect.x, y: rect.y, w: rect.w, h: rect.h }));
+  const scale = Math.max(0.8, fontScale);
+
+  for (const { entry } of order) {
+    const p = project(entry.x, entry.z);
+    // Skip labels whose anchor is far outside the visible slice while zoomed in.
+    if (p.x < mapRect.left - 80 || p.x > mapRect.right + 80 || p.y < mapRect.top - 80 || p.y > mapRect.bottom + 80) continue;
+    const size = Math.max(9, Math.round(entry.size * fontScale));
+    const weight = entry.tone === 'camp' ? 700 : 800;
+    const family =
+      entry.tone === 'camp'
+        ? "'Avenir Next', 'Segoe UI', system-ui, sans-serif"
+        : "'Palatino Linotype', 'Book Antiqua', Georgia, serif";
+    ctx.save();
+    ctx.font = `${weight} ${size}px ${family}`;
+    const measured = ctx.measureText(entry.text).width;
+    ctx.restore();
+    const w = Math.ceil(measured) + 4;
+    const h = Math.ceil(size * 1.18) + 2;
+    if (w > bounds.right - bounds.left || h > bounds.bottom - bounds.top) continue;
+    const baseX = p.x + entry.dx * scale;
+    const baseY = p.y + entry.dy * scale;
+    const stepX = Math.max(8, Math.round(w * 0.5 + 4));
+    const stepY = h + 4;
+    const grid: Array<[number, number]> = [];
+    for (let ix = -5; ix <= 5; ix++) {
+      for (let iy = -6; iy <= 6; iy++) grid.push([ix, iy]);
+    }
+    const normSq = (g: [number, number]): number => (g[0] * stepX * 0.86) ** 2 + (g[1] * stepY) ** 2;
+    grid.sort(
+      (a, b) =>
+        normSq(a) - normSq(b) ||
+        a[1] - b[1] ||
+        Math.abs(a[0]) - Math.abs(b[0]) ||
+        a[0] - b[0],
+    );
+    let chosen: { x: number; y: number } | null = null;
+    for (const [ix, iy] of grid) {
+      const cx = clampValue(baseX + ix * stepX, bounds.left + w / 2, bounds.right - w / 2);
+      const cy = clampValue(baseY + iy * stepY, bounds.top + h / 2, bounds.bottom - h / 2);
+      const box: LabelBox = { x: cx - w / 2, y: cy - h / 2, w, h };
+      let clear = true;
+      for (const other of boxes) {
+        if (boxesOverlap(box, other, 2)) {
+          clear = false;
+          break;
+        }
+      }
+      if (!clear) continue;
+      boxes.push(box);
+      chosen = { x: cx, y: cy };
+      break;
+    }
+    if (!chosen) continue;
+    placed.push({
+      text: entry.text,
+      x: chosen.x,
+      y: chosen.y,
+      size,
+      weight,
+      family,
+      tone: entry.tone,
+    });
+  }
+  return placed;
+}
+
+/**
+ * Draws clear place labels in screen pixels over the full map. Every label is
+ * clamped inside the map border and laid out with a deterministic greedy pass
+ * so labels never overlap each other, the player marker or the "You Are Here" pill.
+ */
 export function drawWorldLabels(
   ctx: CanvasRenderingContext2D,
   project: MapProject,
   fontScale: number,
   viewport: { width: number; height: number },
+  mapRect?: MapRect,
+  avoid: MapRectAvoid[] = [],
 ): void {
-  for (const label of WORLD_LABELS) {
-    const p = project(label.x, label.z);
-    const x = p.x + label.dx * Math.max(0.8, fontScale);
-    const y = p.y + label.dy * Math.max(0.8, fontScale);
-    if (x < -120 || y < -40 || x > viewport.width + 120 || y > viewport.height + 40) continue;
-    const size = Math.max(9, Math.round(label.size * fontScale));
-    const weight = label.tone === 'camp' ? 700 : 800;
-    const family = label.tone === 'camp' ? "'Avenir Next', 'Segoe UI', system-ui, sans-serif" : "'Palatino Linotype', 'Book Antiqua', Georgia, serif";
+  const rect = mapRect ?? { left: 0, top: 0, right: viewport.width, bottom: viewport.height };
+  const avoidKey = avoid
+    .map((item) => `${Math.round(item.x)},${Math.round(item.y)},${Math.round(item.w)},${Math.round(item.h)}`)
+    .join(';');
+  const labels = getWorldLabels();
+  const labelsKey = labels
+    .map((entry) => `${entry.text}@${entry.x.toFixed(1)},${entry.z.toFixed(1)},${entry.dx},${entry.dy},${entry.size},${entry.tone},${entry.priority ?? 0}`)
+    .join(';');
+  const key = `${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.right.toFixed(1)},${rect.bottom.toFixed(1)}|${fontScale.toFixed(3)}|${viewport.width}x${viewport.height}|${avoidKey}|${labelsKey}`;
+  if (key !== labelCacheKey) {
+    labelCacheKey = key;
+    labelCache = layoutWorldLabels(ctx, project, fontScale, rect, avoid, labels);
+  }
+  for (const item of labelCache) {
     ctx.save();
-    ctx.font = `${weight} ${size}px ${family}`;
+    ctx.font = `${item.weight} ${item.size}px ${item.family}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(3.2, size * 0.42);
+    ctx.lineWidth = Math.max(3.2, item.size * 0.42);
     ctx.strokeStyle = 'rgba(8, 16, 13, 0.94)';
-    ctx.strokeText(label.text, x, y);
-    ctx.fillStyle = LABEL_COLORS[label.tone];
-    ctx.fillText(label.text, x, y);
+    ctx.strokeText(item.text, item.x, item.y);
+    ctx.fillStyle = LABEL_COLORS[item.tone];
+    ctx.fillText(item.text, item.x, item.y);
     ctx.restore();
   }
 }

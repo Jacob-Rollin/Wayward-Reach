@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc --noEmit && tsc -p tsconfig.functions.json --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 3000"
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "maps:build": "node scripts/build-tiled-maps.mjs"
   },
   "dependencies": {
     "three": "^0.188.0",

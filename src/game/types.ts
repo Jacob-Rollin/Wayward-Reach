@@ -42,11 +42,14 @@ export type FloatKind =
   | 'guard'
   | 'gold'
   | 'splat'
-  | 'block';
+  | 'block'
+  | 'miss'
+  | 'crit'
+  | 'dodged';
 
 export interface PromptInfo {
   verb: string;
-  kind: 'tree' | 'rock' | 'fish' | 'enemy' | 'station' | 'drop';
+  kind: 'tree' | 'rock' | 'fish' | 'enemy' | 'station' | 'drop' | 'water' | 'chest' | 'forage';
   anchor: Vector3;
 }
 

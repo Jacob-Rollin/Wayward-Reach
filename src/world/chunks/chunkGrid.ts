@@ -3,7 +3,7 @@ import { MAP_HALF, WORLD_SIZE } from '../../game/config';
 import { clamp } from '../../game/math';
 
 /** Edge length of one modular map square. */
-export const CHUNK_SIZE = 70;
+export const CHUNK_SIZE = 90;
 /** 4 x 4 map squares cover the 280 x 280 world. */
 export const CHUNK_GRID = WORLD_SIZE / CHUNK_SIZE;
 export const CHUNK_COUNT = CHUNK_GRID * CHUNK_GRID;
@@ -41,7 +41,7 @@ export function chunkIndexAt(x: number, z: number): number {
   return row * CHUNK_GRID + col;
 }
 
-/** True when a square is the player's chunk or one of its 8 immediate neighbours. */
+/** True when a square is inside the active 3x3 visibility window (~105-unit radius, aligned with fog). */
 export function isChunkInWindow(col: number, row: number, playerCol: number, playerRow: number): boolean {
   return Math.abs(col - playerCol) <= 1 && Math.abs(row - playerRow) <= 1;
 }

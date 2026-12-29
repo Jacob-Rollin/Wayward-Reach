@@ -13,6 +13,8 @@ export * from './simulation/slayer';
 export * from './simulation/recipes';
 export * from './simulation/crafting';
 export * from './simulation/sanitize';
+export * from './simulation/mastery';
+export * from './simulation/bounties';
 export { FixedStepClock } from './simulation/FixedStepClock';
 export * from './simulation/combat';
 export * from './simulation/pvp';

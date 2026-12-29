@@ -5,10 +5,11 @@ import type { WornEquipment, WornSlot } from './equipment';
 import type { ShopId } from './shop';
 import type { QuestStateView } from './quests';
 import type { BossId, BowKind, FoodKind, GearSlot, GearTier, ShieldTier, SkillName, SkillsState } from './types';
+import type { AwakenSlot } from './bounties';
 
 export const UNARMED_DAMAGE = 2;
 
-export const BOSS_IDS: BossId[] = ['mossGiant', 'stoneGolem', 'goblinWarlord', 'swampLich', 'emberDragon', 'chaosTitan'];
+export const BOSS_IDS: BossId[] = ['mossGiant', 'stoneGolem', 'goblinWarlord', 'swampLich', 'emberDragon', 'chaosTitan', 'arcWarden', 'overlordPrime'];
 
 export interface Upgrades {
   sword: GearTier;
@@ -20,6 +21,13 @@ export interface Upgrades {
   ownedBow: BowKind[];
   ownedShield: ShieldTier[];
   trophies: Record<BossId, boolean>;
+  /** Co-Op Bounty Board currencies and repeatable progress. */
+  renownMarks: number;
+  awakenCrystals: number;
+  bossKills: Record<BossId, number>;
+  bountyClaims: Record<string, number>;
+  titles: string[];
+  awaken: Record<AwakenSlot, number>;
 }
 
 export interface PvpNetEvent {
@@ -64,6 +72,7 @@ export interface BossHitEvent {
   count: number;
   damage: number;
   parryable: boolean;
+  projectile: boolean;
   seq: number;
 }
 
@@ -95,6 +104,7 @@ export interface BossNetState {
   attackSpread: number;
   attackCount: number;
   attackParryable: boolean;
+  attackProjectile: boolean;
   attackStep: number;
   castT: number;
   castWindup: number;
@@ -112,6 +122,7 @@ export interface BossNetState {
   hitCount: number;
   hitDamage: number;
   hitParryable: boolean;
+  hitProjectile: boolean;
   blinkSeq: number;
 }
 
@@ -137,6 +148,7 @@ export interface PartySnapshot {
 
 export type PartyAction =
   | { kind: 'gather'; nodeId: string }
+  | { kind: 'fish-catch'; key: string }
   | { kind: 'station'; recipeId: string }
   | { kind: 'equip'; slot: GearSlot; tier: GearTier }
   | { kind: 'equip-bow'; tier: BowKind }
@@ -156,7 +168,12 @@ export type PartyAction =
   | { kind: 'pvp-attack'; targetId: string; damage: number; critical: boolean; fromId?: string; fromX?: number; fromZ?: number }
   | { kind: 'pvp-death-drop'; targetId: string; fromId?: string }
   | { kind: 'drop-item'; key: string; amount: number; x: number; z: number }
-  | { kind: 'pickup-drop'; dropId: string };
+  | { kind: 'pickup-drop'; dropId: string }
+  | { kind: 'claim-bounty'; id: string }
+  | { kind: 'buy-renown'; key: string }
+  | { kind: 'awaken-crystals'; amount: number }
+  | { kind: 'awaken-weapon'; slot: AwakenSlot }
+  | { kind: 'salvage'; key: string };
 
 export interface ProgressView {
   skills: SkillsState;
@@ -188,7 +205,13 @@ export function defaultUpgrades(): Upgrades {
     owned: { sword: [], hatchet: [], pickaxe: [] },
     ownedBow: [],
     ownedShield: [],
-    trophies: { mossGiant: false, stoneGolem: false, goblinWarlord: false, swampLich: false, emberDragon: false, chaosTitan: false },
+    trophies: { mossGiant: false, stoneGolem: false, goblinWarlord: false, swampLich: false, emberDragon: false, chaosTitan: false, arcWarden: false, overlordPrime: false, prototypeHarvester: false, rogueTurretCore: false },
+    renownMarks: 0,
+    awakenCrystals: 0,
+    bossKills: { mossGiant: 0, stoneGolem: 0, goblinWarlord: 0, swampLich: 0, emberDragon: 0, chaosTitan: 0, arcWarden: 0, overlordPrime: 0, prototypeHarvester: 0, rogueTurretCore: 0 },
+    bountyClaims: {},
+    titles: [],
+    awaken: { sword: 0, bow: 0, shield: 0, hatchet: 0, pickaxe: 0 },
   };
 }
 

@@ -25,6 +25,9 @@ export interface StaticGeometryBuildOptions {
 const MIN_DETAIL_SIZE = 0.4;
 const MIN_DETAIL_VOLUME = 0.018;
 
+/** Shared wind clock for merged static tree canopies (updated once per frame). */
+export const staticWindUniform = { value: 0 };
+
 const ATLAS_TILE = 128;
 const ATLAS_PAD = 2;
 const ATLAS_CELL = ATLAS_TILE + ATLAS_PAD * 2;
@@ -48,6 +51,12 @@ export class StaticGeometryBuilder {
       while (current) {
         if (current === worldRoot) break;
         if (skipRoots.has(current) || exclude.has(current)) return true;
+        // Roof cutaways must stay separate so hiding roofGroup / isRoof meshes
+        // (and restoring them when the hero leaves) actually works at runtime.
+        if (current.userData?.isRoof === true) return true;
+        // Individually textured props (e.g. painted teepee cones) keep their own
+        // canvas texture instead of being squeezed into the shared 128px atlas.
+        if (current.userData?.noStaticMerge === true) return true;
         current = current.parent;
       }
       return object.name.startsWith('Land-');
@@ -60,6 +69,9 @@ export class StaticGeometryBuilder {
     };
 
     const opaqueByChunk = new Map<THREE.Object3D | null, THREE.Mesh[]>();
+    // Double-sided opaque props (merged GLB trees) render in their own batch so
+    // canopies never look see-through without making the whole static world double-sided.
+    const doubleSidedByChunk = new Map<THREE.Object3D | null, THREE.Mesh[]>();
     const leftoversByChunk = new Map<THREE.Object3D | null, THREE.Mesh[]>();
     const push = (map: Map<THREE.Object3D | null, THREE.Mesh[]>, key: THREE.Object3D | null, mesh: THREE.Mesh): void => {
       const list = map.get(key);
@@ -69,6 +81,15 @@ export class StaticGeometryBuilder {
     const tiny: THREE.Mesh[] = [];
     const box = new THREE.Box3();
     const size = new THREE.Vector3();
+    const keepDetail = (object: THREE.Object3D): boolean => {
+      if (object.userData.keepDetail === true) return true;
+      let parent = object.parent;
+      while (parent && parent !== worldRoot) {
+        if (parent.name.startsWith('Building-')) return true;
+        parent = parent.parent;
+      }
+      return false;
+    };
     worldRoot.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || object instanceof THREE.InstancedMesh) return;
       if (Array.isArray(object.material)) return;
@@ -81,15 +102,17 @@ export class StaticGeometryBuilder {
           box.getSize(size);
           const maxDim = Math.max(size.x, size.y, size.z);
           const volume = size.x * size.y * size.z;
-          if (maxDim < MIN_DETAIL_SIZE || volume < MIN_DETAIL_VOLUME) {
+          if (!keepDetail(object) && (maxDim < MIN_DETAIL_SIZE || volume < MIN_DETAIL_VOLUME)) {
             tiny.push(object);
             return;
           }
         }
       }
       const chunk = chunkParentOf(object);
-      const mat = object.material as THREE.MeshLambertMaterial;
-      if (mat.transparent || (mat.opacity ?? 1) < 0.985) push(leftoversByChunk, chunk, object);
+      const mat = object.material as THREE.MeshLambertMaterial & { isMeshStandardMaterial?: boolean };
+      const preservePbr = mat.userData?.preservePbr === true || mat.isMeshStandardMaterial === true;
+      if (preservePbr || mat.transparent || (mat.opacity ?? 1) < 0.985) push(leftoversByChunk, chunk, object);
+      else if (mat.side === THREE.DoubleSide) push(doubleSidedByChunk, chunk, object);
       else push(opaqueByChunk, chunk, object);
     });
     // Drop tiny decorative meshes completely so they add no draw calls or triangles.
@@ -97,7 +120,7 @@ export class StaticGeometryBuilder {
 
     // ---- Shared canvas atlas: wood + stone + white --------------------------
     const mapLayers = new Map<string, { map: THREE.Texture; canvas: CanvasImageSource }>();
-    for (const list of opaqueByChunk.values()) {
+    for (const list of [...opaqueByChunk.values(), ...doubleSidedByChunk.values()]) {
       for (const mesh of list) {
         const mat = mesh.material as THREE.MeshLambertMaterial;
         const map = mat.map;
@@ -156,9 +179,10 @@ export class StaticGeometryBuilder {
     atlasMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.atlasTiles = { value: tiles };
       shader.uniforms.atlasPad = { value: atlasPadUniform };
+      shader.uniforms.uWindTime = staticWindUniform;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float atlasLayer;\nvarying float vAtlasLayer;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAtlasLayer = atlasLayer;');
+        .replace('#include <common>', '#include <common>\nuniform float uWindTime;\nattribute float atlasLayer;\nattribute float windWeight;\nvarying float vAtlasLayer;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n#if defined(USE_INSTANCING) || NUM_DIR_LIGHTS >= 0\n#endif\ntransformed.x += sin(uWindTime * 1.4 + position.x * 0.3 + position.z * 0.2) * 0.16 * windWeight;\ntransformed.z += cos(uWindTime * 1.05 + position.z * 0.27) * 0.06 * windWeight;\nvAtlasLayer = atlasLayer;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform float atlasTiles;\nuniform float atlasPad;\nvarying float vAtlasLayer;')
         .replace(
@@ -166,20 +190,21 @@ export class StaticGeometryBuilder {
           [
             '#ifdef USE_MAP',
             '  vec2 wrUv = fract( vMapUv );',
-            '  vec2 wrAtlasUv = vec2( ( vAtlasLayer * ( 1.0 + 2.0 * atlasPad ) + atlasPad + wrUv.x ) / atlasTiles, ( atlasPad + wrUv.y ) / ( 1.0 + 2.0 * atlasPad ) );',
+            '  float wrCellU = 1.0 + 2.0 * atlasPad;',
+            '  vec2 wrAtlasUv = vec2( ( vAtlasLayer * wrCellU + atlasPad + wrUv.x ) / ( atlasTiles * wrCellU ), ( atlasPad + wrUv.y ) / wrCellU );',
             '  vec4 sampledDiffuseColor = texture2D( map, wrAtlasUv );',
             '  diffuseColor *= sampledDiffuseColor;',
             '#endif',
           ].join('\n'),
         );
     };
-    atlasMaterial.customProgramCacheKey = () => 'wayward-static-atlas-v1';
+    atlasMaterial.customProgramCacheKey = () => 'wayward-static-atlas-v2';
 
     const bake = new THREE.Color();
     const sourceColor = new THREE.Color();
 
     // ---- One merged static mesh per map square --------------------------------
-    const buildMerged = (chunk: THREE.Object3D | null, meshes: THREE.Mesh[]): void => {
+    const buildMerged = (chunk: THREE.Object3D | null, meshes: THREE.Mesh[], material: THREE.Material = atlasMaterial): void => {
       const geometries: THREE.BufferGeometry[] = [];
       const offsets = new Map<THREE.Mesh, { start: number; count: number }>();
       let vertexCursor = 0;
@@ -196,6 +221,8 @@ export class StaticGeometryBuilder {
           : whiteLayer;
         const source = lowPolyGeometry(mesh.geometry);
         const geometry = source.index ? source.toNonIndexed() : source.clone();
+        geometry.morphAttributes = {};
+        geometry.morphTargetsRelative = false;
         for (const name of Object.keys(geometry.attributes)) {
           if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'color') geometry.deleteAttribute(name);
         }
@@ -206,6 +233,15 @@ export class StaticGeometryBuilder {
         const layers = new Float32Array(position.count);
         layers.fill(mapLayer);
         geometry.setAttribute('atlasLayer', new THREE.BufferAttribute(layers, 1));
+        // Sway weight: resource tree canopies bend from the upper trunk upward;
+        // every other static prop stays rigid.
+        const winds = new Float32Array(position.count);
+        if (mesh.name.startsWith('Resource-tree')) {
+          for (let i = 0; i < position.count; i++) {
+            winds[i] = Math.max(0, Math.min(1, (position.getY(i) - 0.85) / 3.2));
+          }
+        }
+        geometry.setAttribute('windWeight', new THREE.BufferAttribute(winds, 1));
         const existing = geometry.getAttribute('color');
         const colors = new Float32Array(position.count * 3);
         for (let i = 0; i < position.count; i++) {
@@ -231,8 +267,8 @@ export class StaticGeometryBuilder {
       const mergedGeometry = mergeGeometries(geometries, false);
       for (const geometry of geometries) geometry.dispose();
       if (!mergedGeometry) return;
-      const merged = new THREE.Mesh(mergedGeometry, atlasMaterial);
-      merged.name = 'MergedStatic';
+      const merged = new THREE.Mesh(mergedGeometry, material);
+      merged.name = material === atlasMaterial ? 'MergedStatic' : 'MergedStaticDoubleSided';
       merged.castShadow = false;
       merged.receiveShadow = true;
       merged.frustumCulled = false;
@@ -242,6 +278,13 @@ export class StaticGeometryBuilder {
       onOpaqueMerged?.(chunk, merged, offsets);
     };
     for (const [chunk, meshes] of opaqueByChunk) buildMerged(chunk, meshes);
+    if (doubleSidedByChunk.size > 0) {
+      const atlasDoubleMaterial = atlasMaterial.clone();
+      atlasDoubleMaterial.onBeforeCompile = atlasMaterial.onBeforeCompile;
+      atlasDoubleMaterial.side = THREE.DoubleSide;
+      atlasDoubleMaterial.customProgramCacheKey = () => 'wayward-static-atlas-v2-double';
+      for (const [chunk, meshes] of doubleSidedByChunk) buildMerged(chunk, meshes, atlasDoubleMaterial);
+    }
 
     // ---- Pass 2: group transparent props per chunk + material ---------------
     for (const [chunk, list] of leftoversByChunk) {

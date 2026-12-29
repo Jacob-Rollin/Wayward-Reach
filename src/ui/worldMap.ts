@@ -1,13 +1,19 @@
-import { MAP_HALF, VILLAGE_CENTER } from '../game/config';
+import { MAP_HALF } from '../game/config';
+import { CHUNK_SIZE } from '../world/chunks/chunkGrid';
+import { DUNGEON_BY_ID } from '../game/dungeons';
 import {
   collectMapSnapshot,
   drawMapMarkers,
   drawMapTerrain,
   drawPlayerArrow,
+  drawTrackedQuestLabel,
   drawWildernessBorder,
   drawWorldLabels,
+  trackedQuestPillBox,
   MAP_WATER,
   MAP_WATER_DEEP,
+  type MapRect,
+  type MapRectAvoid,
   type MapSnapshot,
 } from './mapRenderer';
 import {
@@ -17,10 +23,15 @@ import {
   worldMapMarker,
   worldMapOverlay,
   worldMapRecenter,
+  worldMapTabOverworld,
+  worldMapTabRealm,
+  worldMapTabs,
   worldMapViewport,
   worldMapZoomIn,
   worldMapZoomOut,
 } from './dom';
+import { drawDungeonPlan } from './dungeonMap';
+import { drawLatticePanel } from './latticeMap';
 import { appState } from './state';
 
 const MIN_ZOOM_FACTOR = 0.82;
@@ -44,6 +55,213 @@ let pinch:
 let worldMapOpen = false;
 let requestClose: (() => void) | null = null;
 let openFrame = 0;
+let liveTimer = 0;
+/** While inside a sub-realm: show the active realm layout or inspect the overworld. */
+let mapViewMode: 'realm' | 'overworld' = 'realm';
+let lastMapRect: MapRect = { left: 0, top: 0, right: 0, bottom: 0 };
+
+interface OverlayLayout {
+  markerVisible: boolean;
+  pillLeft: number;
+  pillTop: number;
+  pillRect: MapRectAvoid | null;
+  markerRect: MapRectAvoid;
+}
+
+/** Positions the "You Are Here" pill above the hero marker and clamps it inside the map border. */
+function computeOverlayLayout(
+  snapshot: MapSnapshot,
+  playerScreen: { x: number; y: number },
+  hideMarker = false,
+): OverlayLayout {
+  const markerRect: MapRectAvoid = { x: playerScreen.x - 17, y: playerScreen.y - 17, w: 34, h: 34 };
+  if (snapshot.inDungeon || snapshot.inIronLattice || hideMarker) {
+    return { markerVisible: false, pillLeft: 0, pillTop: 0, pillRect: null, markerRect };
+  }
+  const pill = worldMapMarker.querySelector<HTMLElement>('.worldmap-marker-label');
+  const compact = viewportSize.width < 540;
+  const pillW = pill?.offsetWidth || (compact ? 96 : 112);
+  const pillH = pill?.offsetHeight || (compact ? 18 : 22);
+  const mapLeft = lastMapRect.left + 6;
+  const mapRight = lastMapRect.right - 6;
+  const mapTop = lastMapRect.top + 6;
+  const mapBottom = lastMapRect.bottom - 6;
+  let centerX = playerScreen.x;
+  if (mapRight - mapLeft < pillW) centerX = (mapLeft + mapRight) / 2;
+  else centerX = clampNumber(centerX, mapLeft + pillW / 2, mapRight - pillW / 2);
+  const desiredTop = playerScreen.y - pillH - 24;
+  const top = clampNumber(desiredTop, mapTop, Math.max(mapTop, mapBottom - pillH));
+  return {
+    markerVisible: true,
+    pillLeft: centerX - playerScreen.x,
+    pillTop: top - playerScreen.y,
+    pillRect: { x: centerX - pillW / 2 - 2, y: top - 2, w: pillW + 4, h: pillH + 4 },
+    markerRect,
+  };
+}
+
+function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width <= maxWidth || !line) {
+      line = next;
+    } else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+const BOSS_NAMES: Record<string, string> = {
+  stoneGolem: 'Stone Golem',
+  swampLich: 'Swamp Lich',
+  goblinWarlord: 'Goblin Warlord',
+  emberDragon: 'Ember Dragon',
+  prototypeHarvester: 'Prototype Harvester',
+  rogueTurretCore: 'Rogue Turret Core',
+};
+
+/** Dark stone underground panel shown in the World Map modal while inside a dungeon. */
+function drawUndergroundMap(
+  ctx: CanvasRenderingContext2D,
+  snapshot: MapSnapshot,
+  width: number,
+  height: number,
+): void {
+  const dungeon = snapshot.dungeonId ? DUNGEON_BY_ID[snapshot.dungeonId] : null;
+  const accent = dungeon ? `#${dungeon.accent.toString(16).padStart(6, '0')}` : '#c9a35a';
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  bg.addColorStop(0, '#171920');
+  bg.addColorStop(0.55, '#0d0f14');
+  bg.addColorStop(1, '#07080b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  const pad = Math.max(10, Math.min(width, height) * 0.035);
+  const px = pad;
+  const py = pad;
+  const pw = width - pad * 2;
+  const ph = height - pad * 2;
+  roundedRectPath(ctx, px, py, pw, ph, 16);
+  ctx.fillStyle = 'rgba(24, 25, 31, 0.96)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(201, 163, 90, 0.7)';
+  ctx.stroke();
+  roundedRectPath(ctx, px + 6, py + 6, pw - 12, ph - 12, 12);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 238, 200, 0.14)';
+  ctx.stroke();
+  if (!dungeon) return;
+
+  const titleSize = Math.max(18, Math.min(30, Math.round(pw * 0.06)));
+  const titleY = py + 24 + titleSize * 0.5;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${titleSize}px 'Palatino Linotype', 'Book Antiqua', Georgia, serif`;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(8, 8, 10, 0.9)';
+  ctx.strokeText(dungeon.name, width / 2, titleY);
+  ctx.fillStyle = '#ffe2a0';
+  ctx.fillText(dungeon.name, width / 2, titleY);
+
+  const subSize = Math.max(10, Math.min(13, Math.round(pw * 0.028)));
+  ctx.font = `600 ${subSize}px 'Avenir Next', 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = '#cfd6cf';
+  const subLines = wrapLines(ctx, dungeon.subtitle, pw - 56);
+  let subY = titleY + titleSize * 0.72 + 6;
+  for (const line of subLines) {
+    ctx.fillText(line, width / 2, subY);
+    subY += subSize * 1.35;
+  }
+
+  const b = dungeon.bounds;
+  const cw = b.maxX - b.minX;
+  const ch = b.maxZ - b.minZ;
+  const availTop = subY + 10;
+  const availBottom = py + ph - 48;
+  const scale = Math.max(0.5, Math.min((pw - 96) / cw, (availBottom - availTop) / ch));
+  const originX = width / 2 - (cw * scale) / 2;
+  const originY = availTop + ((availBottom - availTop) - ch * scale) / 2;
+  const localMinX = b.minX - dungeon.originX;
+  const mapX = (lx: number) => originX + (lx - localMinX) * scale;
+  const mapY = (wz: number) => originY + (wz - b.minZ) * scale;
+  const clip = { x: originX, y: originY, w: cw * scale, h: ch * scale };
+
+  // Real multi-room dungeon plan: walls, halls, corridors, lava and room icons.
+  ctx.save();
+  roundedRectPath(ctx, originX, originY, cw * scale, ch * scale, 10);
+  ctx.clip();
+  drawDungeonPlan(ctx, dungeon, mapX, mapY, scale, { clip });
+  ctx.restore();
+  roundedRectPath(ctx, originX, originY, cw * scale, ch * scale, 10);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.7;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  const exitName = dungeon.id === 'dragonsCaldera' || dungeon.id === 'robotCoreVault' ? 'Exit Portal' : 'Exit Ladder';
+  const ex = mapX(dungeon.exit.x - dungeon.originX);
+  const ey = mapY(dungeon.exit.z);
+  const noteSize = Math.max(9, Math.min(11, Math.round(pw * 0.024)));
+  ctx.font = `700 ${noteSize}px 'Avenir Next', 'Segoe UI', system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#bff8ff';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(6, 8, 12, 0.9)';
+  const exitLabelX = Math.max(originX + 6, Math.min(ex + 10, originX + cw * scale - 74));
+  const exitLabelY = Math.max(originY + 12, ey - 10);
+  ctx.strokeText(exitName, exitLabelX, exitLabelY);
+  ctx.fillText(exitName, exitLabelX, exitLabelY);
+
+  if (dungeon.bossId) {
+    const bossName = BOSS_NAMES[dungeon.bossId];
+    const boss = dungeon.mapFeatures.find((feature) => feature.kind === 'boss');
+    if (bossName && boss) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffb3a6';
+      ctx.font = `700 ${noteSize + 1}px 'Avenir Next', 'Segoe UI', system-ui, sans-serif`;
+      const bx = clampNumber(mapX(boss.x), originX + 54, originX + cw * scale - 54);
+      const by = clampNumber(mapY(boss.z - (boss.r ?? 8) - 0.6), originY + 14, originY + ch * scale - 10);
+      ctx.strokeText(bossName, bx, by);
+      ctx.fillText(bossName, bx, by);
+    }
+  }
+
+  const plx = mapX(clampNumber(snapshot.player.x - dungeon.originX, localMinX + 0.5, localMinX + cw - 0.5));
+  const ply = mapY(clampNumber(snapshot.player.z, b.minZ + 0.5, b.maxZ - 0.5));
+  drawPlayerArrow(ctx, plx, ply, snapshot.player.facing, 0, false, 1.05);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffe2a0';
+  ctx.font = `700 ${Math.max(10, Math.min(12, Math.round(pw * 0.026)))}px 'Avenir Next', 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillText(`Underground · ${exitName} returns you to the surface`, width / 2, py + ph - 22);
+  ctx.restore();
+}
 
 function measureViewport(): { width: number; height: number; dpr: number } {
   const rect = worldMapViewport.getBoundingClientRect();
@@ -96,26 +314,17 @@ function project(x: number, z: number): { x: number; y: number } {
   return { x: view.offsetX + x * view.scale, y: view.offsetY + z * view.scale };
 }
 
-function positionMarker(snapshot: MapSnapshot): void {
-  const p = project(snapshot.player.x, snapshot.player.z);
-  worldMapMarker.style.left = `${p.x.toFixed(1)}px`;
-  worldMapMarker.style.top = `${p.y.toFixed(1)}px`;
+function positionMarker(snapshot: MapSnapshot, layout: OverlayLayout, playerScreen: { x: number; y: number }): void {
+  worldMapMarker.hidden = !layout.markerVisible;
+  if (!layout.markerVisible) return;
+  worldMapMarker.style.left = `${playerScreen.x.toFixed(1)}px`;
+  worldMapMarker.style.top = `${playerScreen.y.toFixed(1)}px`;
   worldMapMarker.classList.toggle('in-wilderness', snapshot.inWilderness);
-
-  // Keep the "You Are Here" pill above the icon and clear of the Emberwood
-  // Village label at every zoom level (the label is drawn above the village).
-  const fontScale = viewportSize.width < 540 ? 0.82 : clampNumber(view.scale / 1.25, 0.9, 1.12);
-  const labelScale = Math.max(0.8, fontScale);
-  const village = project(VILLAGE_CENTER.x, VILLAGE_CENTER.z);
-  // The village label is drawn 36px below the village centre (see WORLD_LABELS).
-  const labelY = village.y + 36 * labelScale;
-  const pillHeight = viewportSize.width < 540 ? 18 : 22;
-  const halfLabelHeight = 14 * fontScale * 0.65;
-  const safeTop = labelY - halfLabelHeight - 8 - pillHeight - p.y;
-  // Slightly above the player icon, and always above the village label.
-  const pillTop = Math.min(-46, safeTop);
   const pill = worldMapMarker.querySelector<HTMLElement>('.worldmap-marker-label');
-  if (pill) pill.style.top = `${pillTop.toFixed(1)}px`;
+  if (pill) {
+    pill.style.left = `${layout.pillLeft.toFixed(1)}px`;
+    pill.style.top = `${layout.pillTop.toFixed(1)}px`;
+  }
 }
 
 /** Renders the full 280 x 280 world map with live markers and labels. */
@@ -126,8 +335,21 @@ export function drawWorldMap(): void {
   const { width, height, dpr } = measureViewport();
   const snapshot = collectMapSnapshot(appState.game);
 
+  const inRealm = snapshot.inDungeon || snapshot.inIronLattice;
+  syncRealmTabs(snapshot, inRealm);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
+
+  // Inside a sub-realm: render the active dungeon floor or Iron Lattice sector map.
+  if (inRealm && mapViewMode === 'realm') {
+    if (snapshot.inDungeon) drawUndergroundMap(ctx, snapshot, width, height);
+    else drawLatticePanel(ctx, snapshot, width, height);
+    positionMarker(snapshot, computeOverlayLayout(snapshot, { x: width / 2, y: height / 2 }), { x: width / 2, y: height / 2 });
+    return;
+  }
+  // The overworld can still be inspected from a sub-realm via the header tab;
+  // hide the subsurface player arrow and tracked quest marker in that view.
+  const realmOverworldView = inRealm && mapViewMode === 'overworld';
 
   // Deep-water backdrop outside the map frame.
   const ocean = ctx.createLinearGradient(0, 0, width, height);
@@ -140,6 +362,7 @@ export function drawWorldMap(): void {
   const mapSize = MAP_HALF * 2 * view.scale;
   const left = view.offsetX - MAP_HALF * view.scale;
   const top = view.offsetY - MAP_HALF * view.scale;
+  lastMapRect = { left, top, right: left + mapSize, bottom: top + mapSize };
 
   // Soft drop shadow behind the world square.
   ctx.save();
@@ -177,19 +400,19 @@ export function drawWorldMap(): void {
   drawMapTerrain(ctx, 'world');
   ctx.restore();
 
-  // Faint 70-unit chart grid matching the 4 x 4 chunk layout.
+  // Faint chunk grid matching the 4 x 4 chunk layout.
   ctx.save();
   ctx.strokeStyle = 'rgba(255, 238, 200, 0.08)';
   ctx.lineWidth = 1;
   ctx.setLineDash([3, 6]);
-  for (let gx = -MAP_HALF; gx <= MAP_HALF; gx += 70) {
+  for (let gx = -MAP_HALF; gx <= MAP_HALF; gx += CHUNK_SIZE) {
     const p = project(gx, 0);
     ctx.beginPath();
     ctx.moveTo(p.x, top);
     ctx.lineTo(p.x, top + mapSize);
     ctx.stroke();
   }
-  for (let gz = -MAP_HALF; gz <= MAP_HALF; gz += 70) {
+  for (let gz = -MAP_HALF; gz <= MAP_HALF; gz += CHUNK_SIZE) {
     const p = project(0, gz);
     ctx.beginPath();
     ctx.moveTo(left, p.y);
@@ -204,12 +427,24 @@ export function drawWorldMap(): void {
 
   drawMapMarkers(ctx, snapshot, projectPoint, 'world');
 
-  // Labels sit above the dots and carry a dark halo so place names stay clear.
-  const fontScale = width < 540 ? 0.82 : clampNumber(view.scale / 1.25, 0.9, 1.12);
-  drawWorldLabels(ctx, projectPoint, fontScale, { width, height });
-
   const player = projectPoint(snapshot.player.x, snapshot.player.z);
-  drawPlayerArrow(ctx, player.x, player.y, snapshot.player.facing, 0, snapshot.inWilderness, 1.05);
+  const overlay = computeOverlayLayout(snapshot, player, realmOverworldView);
+
+  // Labels sit above the dots and carry a dark halo so place names stay clear.
+  // Every label is clamped inside the map border and avoids the hero marker and pill.
+  const fontScale = width < 540 ? 0.82 : clampNumber(view.scale / 1.25, 0.9, 1.12);
+  const avoid: MapRectAvoid[] = [overlay.markerRect];
+  if (overlay.pillRect) avoid.push(overlay.pillRect);
+  if (snapshot.trackedQuest && !realmOverworldView) {
+    avoid.push(trackedQuestPillBox(snapshot.trackedQuest, projectPoint, 'world'));
+  }
+  drawWorldLabels(ctx, projectPoint, fontScale, { width, height }, lastMapRect, avoid);
+  // Draw the tracked-quest pill last so it stays on the top canvas layer above all labels.
+  if (snapshot.trackedQuest && !realmOverworldView) drawTrackedQuestLabel(ctx, snapshot.trackedQuest, projectPoint, 'world');
+
+  if (!realmOverworldView) {
+    drawPlayerArrow(ctx, player.x, player.y, snapshot.player.facing, 0, snapshot.inWilderness, 1.05);
+  }
   ctx.restore();
 
   // Map frame and inner highlight.
@@ -222,7 +457,7 @@ export function drawWorldMap(): void {
   ctx.strokeRect(left - 2.5, top - 2.5, mapSize + 5, mapSize + 5);
   ctx.restore();
 
-  positionMarker(snapshot);
+  positionMarker(snapshot, overlay, player);
 }
 
 export function isWorldMapOpen(): boolean {
@@ -232,6 +467,7 @@ export function isWorldMapOpen(): boolean {
 export function showWorldMap(): void {
   if (worldMapOpen) return;
   worldMapOpen = true;
+  mapViewMode = 'realm';
   worldMapOverlay.hidden = false;
   activePointers.clear();
   dragPointer = null;
@@ -244,16 +480,47 @@ export function showWorldMap(): void {
     resetView();
     drawWorldMap();
   });
+  // Keep the live "You Are Here" marker tracking while the map modal is open.
+  window.clearInterval(liveTimer);
+  liveTimer = window.setInterval(() => {
+    if (worldMapOpen) drawWorldMap();
+  }, 120);
 }
 
 export function hideWorldMap(): void {
   if (!worldMapOpen) return;
   worldMapOpen = false;
   window.cancelAnimationFrame(openFrame);
+  window.clearInterval(liveTimer);
+  liveTimer = 0;
   worldMapOverlay.hidden = true;
   activePointers.clear();
   dragPointer = null;
   pinch = null;
+}
+
+/** Shows the Current Realm / Overworld Map pills only inside a sub-realm. */
+function syncRealmTabs(snapshot: MapSnapshot, inRealm: boolean): void {
+  if (worldMapTabs) worldMapTabs.hidden = !inRealm;
+  if (worldMapTabRealm) {
+    const active = mapViewMode === 'realm';
+    worldMapTabRealm.classList.toggle('is-active', active);
+    worldMapTabRealm.setAttribute('aria-selected', String(active));
+  }
+  if (worldMapTabOverworld) {
+    const active = mapViewMode === 'overworld';
+    worldMapTabOverworld.classList.toggle('is-active', active);
+    worldMapTabOverworld.setAttribute('aria-selected', String(active));
+  }
+  const headerEyebrow = worldMapOverlay.querySelector<HTMLElement>('.worldmap-heading .eyebrow');
+  if (!headerEyebrow) return;
+  if (inRealm && mapViewMode === 'realm') {
+    headerEyebrow.textContent = snapshot.inIronLattice
+      ? 'THE IRON LATTICE · SUB-REALM SECTOR MAP'
+      : 'UNDERGROUND · DUNGEON FLOOR MAP';
+  } else {
+    headerEyebrow.textContent = 'WAYWARD REACH · 360 × 360 WORLD';
+  }
 }
 
 /** Resets the map pan/zoom view to the full 280 x 280 world. */
@@ -351,6 +618,8 @@ function onPointerEnd(event: PointerEvent): void {
 /** Binds the world map modal controls and pointer pan / pinch zoom. */
 export function initWorldMap(onRequestClose: () => void): void {
   requestClose = onRequestClose;
+  const headerEyebrow = worldMapOverlay.querySelector<HTMLElement>('.worldmap-heading .eyebrow');
+  if (headerEyebrow) headerEyebrow.textContent = 'WAYWARD REACH · 360 × 360 WORLD';
 
   worldMapClose.addEventListener('click', () => requestClose?.());
   worldMapOverlay.addEventListener('click', (event) => {
@@ -368,6 +637,19 @@ export function initWorldMap(onRequestClose: () => void): void {
   worldMapRecenter.addEventListener('click', (event) => {
     event.stopPropagation();
     recenterWorldMap();
+  });
+  const selectView = (mode: 'realm' | 'overworld'): void => {
+    if (mapViewMode === mode) return;
+    mapViewMode = mode;
+    drawWorldMap();
+  };
+  worldMapTabRealm?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    selectView('realm');
+  });
+  worldMapTabOverworld?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    selectView('overworld');
   });
 
   worldMapViewport.addEventListener('pointerdown', onPointerDown);

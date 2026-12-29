@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { itemDef, type GroundDrop } from './progression';
+import { getTerrainHeight } from '../world/terrain';
 
 const MAX_VISIBLE_DROPS = 20;
 
@@ -23,8 +24,8 @@ export class GroundLootSystem {
   private readonly glows: THREE.InstancedMesh;
   private readonly halos: THREE.InstancedMesh;
   private readonly geometry: THREE.BufferGeometry;
-  private readonly glowGeometry: THREE.RingGeometry;
-  private readonly haloGeometry: THREE.CircleGeometry;
+  private readonly glowGeometry: THREE.BufferGeometry;
+  private readonly haloGeometry: THREE.BufferGeometry;
   private readonly material: THREE.MeshLambertMaterial;
   private readonly glowMaterial: THREE.MeshBasicMaterial;
   private readonly haloMaterial: THREE.MeshBasicMaterial;
@@ -33,28 +34,34 @@ export class GroundLootSystem {
   private readonly tintByKey = new Map<string, number>();
 
   constructor(scene: THREE.Scene) {
-    const sack = new THREE.SphereGeometry(0.27, 8, 6);
-    sack.scale(1, 1.08, 1);
-    sack.translate(0, 0.32, 0);
-    const neck = new THREE.CylinderGeometry(0.085, 0.13, 0.16, 6);
+    // Tied leather loot pouch with a folded flap, rope tie and stitched base.
+    const sack = new THREE.IcosahedronGeometry(0.27, 1);
+    sack.scale(1.05, 1.02, 0.94);
+    sack.translate(0, 0.31, 0);
+    const neck = new THREE.CylinderGeometry(0.075, 0.13, 0.16, 6);
     neck.translate(0, 0.635, 0);
-    const knot = new THREE.SphereGeometry(0.095, 6, 4);
-    knot.translate(0, 0.73, 0);
-    const base = new THREE.BoxGeometry(0.34, 0.05, 0.34);
+    const knot = new THREE.TorusGeometry(0.085, 0.028, 4, 8);
+    knot.rotateX(Math.PI / 2);
+    knot.translate(0, 0.63, 0);
+    const flap = new THREE.BoxGeometry(0.28, 0.16, 0.06);
+    flap.rotateX(-0.3);
+    flap.translate(0, 0.49, 0.22);
+    const base = new THREE.BoxGeometry(0.36, 0.05, 0.36);
     base.translate(0, 0.03, 0);
-    const merged = mergeGeometries([sack, neck, knot, base]);
-    this.geometry = merged ?? sack;
-    if (merged) {
-      sack.dispose();
-      neck.dispose();
-      knot.dispose();
-      base.dispose();
+    // Mixed indexed/non-indexed primitives must share one indexing mode.
+    const rawParts = [sack, neck, knot, flap, base];
+    const parts = rawParts.map((part) => (part.index ? part.toNonIndexed() : part));
+    const merged = mergeGeometries(parts, false);
+    this.geometry = merged ?? parts[0];
+    for (let i = 0; i < rawParts.length; i++) {
+      if (rawParts[i] !== this.geometry) rawParts[i].dispose();
+      if (parts[i] !== rawParts[i] && parts[i] !== this.geometry) parts[i].dispose();
     }
 
     this.material = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      emissive: 0xffa62e,
-      emissiveIntensity: 0.72,
+      color: 0xc89a62,
+      emissive: 0x4a2b12,
+      emissiveIntensity: 0.22,
     });
     this.bags = new THREE.InstancedMesh(this.geometry, this.material, MAX_VISIBLE_DROPS);
     this.bags.name = 'LootBags';
@@ -64,12 +71,13 @@ export class GroundLootSystem {
     this.bags.renderOrder = 1;
     scene.add(this.bags);
 
-    this.glowGeometry = new THREE.RingGeometry(0.42, 0.74, 24);
-    this.glowGeometry.rotateX(-Math.PI / 2);
+    // Subtle vertical golden glint beam rising from each pouch.
+    this.glowGeometry = new THREE.CylinderGeometry(0.016, 0.05, 1.15, 5);
+    this.glowGeometry.translate(0, 0.58, 0);
     this.glowMaterial = new THREE.MeshBasicMaterial({
       color: 0xffe4a0,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.58,
       side: THREE.DoubleSide,
       toneMapped: false,
       fog: false,
@@ -84,12 +92,12 @@ export class GroundLootSystem {
     this.glows.renderOrder = 6;
     scene.add(this.glows);
 
-    this.haloGeometry = new THREE.CircleGeometry(0.74, 20);
+    this.haloGeometry = new THREE.RingGeometry(0.3, 0.52, 20);
     this.haloGeometry.rotateX(-Math.PI / 2);
     this.haloMaterial = new THREE.MeshBasicMaterial({
       color: 0xffbf4d,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.14,
       side: THREE.DoubleSide,
       toneMapped: false,
       fog: false,
@@ -120,7 +128,7 @@ export class GroundLootSystem {
       const base = itemTint(key);
       // Keep the bag a warm canvas colour with a clear tint of the item.
       this.color.setHex(base);
-      this.color.lerp(new THREE.Color(0xffe8b0), 0.18);
+      this.color.lerp(new THREE.Color(0xd8b078), 0.42);
       tint = this.color.getHex();
       this.tintByKey.set(key, tint);
     }
@@ -140,24 +148,25 @@ export class GroundLootSystem {
     for (let i = 0; i < count; i++) {
       const drop = drops[i];
       const phase = i * 1.73;
-      const bob = Math.sin(time * 2.7 + phase) * 0.07;
-      const spin = time * 0.55 + phase;
-      this.dummy.position.set(drop.x, 0.06 + bob + 0.04, drop.z);
+      const baseY = getTerrainHeight(drop.x, drop.z) + 0.05;
+      const bob = Math.sin(time * 2.4 + phase) * 0.025;
+      const spin = Math.sin(time * 0.9 + phase) * 0.28;
+      this.dummy.position.set(drop.x, baseY + bob, drop.z);
       this.dummy.rotation.set(0, spin, 0);
-      this.dummy.scale.setScalar(1.22);
+      this.dummy.scale.setScalar(1.08);
       this.dummy.updateMatrix();
       this.bags.setMatrixAt(i, this.dummy.matrix);
       this.bags.setColorAt(i, this.color.setHex(this.tintFor(drop.key)));
 
-      const pulse = 1.08 + Math.sin(time * 3.1 + phase) * 0.1;
-      this.dummy.position.set(drop.x, 0.065, drop.z);
+      const pulse = 0.9 + Math.sin(time * 3.1 + phase) * 0.14;
+      this.dummy.position.set(drop.x, baseY - 0.02, drop.z);
       this.dummy.rotation.set(0, 0, 0);
-      this.dummy.scale.setScalar(pulse);
+      this.dummy.scale.set(1, pulse, 1);
       this.dummy.updateMatrix();
       this.glows.setMatrixAt(i, this.dummy.matrix);
       this.glows.setColorAt(i, this.color.setHex(0xffffff));
-      this.dummy.position.set(drop.x, 0.045, drop.z);
-      this.dummy.scale.setScalar(pulse);
+      this.dummy.position.set(drop.x, baseY + 0.005, drop.z);
+      this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
       this.halos.setMatrixAt(i, this.dummy.matrix);
     }

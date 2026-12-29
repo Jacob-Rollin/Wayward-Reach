@@ -1,12 +1,19 @@
 import * as THREE from 'three';
 import {
   ARCHWAYS,
+  CAMPFIRE,
+  FACTION_BUILDINGS,
   MAP_SEED,
+  PLAZA_RADIUS,
   ROADS,
+  SPAWN_POINTS,
+  VILLAGE_BUILDINGS,
+  VILLAGE_CENTER,
   WILDERNESS_CENTER,
   WILDERNESS_RADIUS,
   ZONES,
 } from '../../game/config';
+import { distanceToWater, getTerrainHeight } from '../terrain';
 import { gameMaterial, shadowMesh } from '../../game/Character';
 import { TAU } from '../../game/math';
 import type { WorldBuilderThis } from './context';
@@ -162,44 +169,223 @@ export function buildArchways(this: WorldBuilderThis): void {
   }
 }
 
-export function buildFireflies(this: WorldBuilderThis): THREE.Points {
-  const rng = mulberry32(MAP_SEED ^ 0x1b873593);
-  const perZone = 10;
-  const count = ZONES.length * perZone;
-  const positions = new Float32Array(count * 3);
-  this.fireflyBase = new Float32Array(count * 3);
-  let index = 0;
-  for (const zone of ZONES) {
-    for (let i = 0; i < perZone; i++) {
-      const angle = rng() * TAU;
-      const radius = 4 + rng() * (zone.radius - 7);
-      const x = zone.x + Math.cos(angle) * radius;
-      const z = zone.z + Math.sin(angle) * radius;
-      const y = 0.8 + rng() * 2.8;
-      positions[index * 3] = x;
-      positions[index * 3 + 1] = y;
-      positions[index * 3 + 2] = z;
-      this.fireflyBase[index * 3] = x;
-      this.fireflyBase[index * 3 + 1] = y;
-      this.fireflyBase[index * 3 + 2] = z;
-      index++;
+const AMBIENT_COUNT = 120;
+const AMBIENT_RADIUS = 45;
+
+/** True when (x,z) is inside any enterable/faction building footprint. */
+function insideBuilding(x: number, z: number): boolean {
+  for (const b of [...VILLAGE_BUILDINGS, ...FACTION_BUILDINGS]) {
+    const dx = x - b.x;
+    const dz = z - b.z;
+    const cos = Math.cos(b.rotation);
+    const sin = Math.sin(b.rotation);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (Math.abs(lx) <= (b.width ?? b.radius * 2) / 2 + 0.8 && Math.abs(lz) <= (b.depth ?? b.radius * 2) / 2 + 0.8) return true;
+  }
+  return false;
+}
+
+/** Soft radial glow sprite used by every ambient particle. */
+function makeGlowSprite(): THREE.CanvasTexture | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.28, 'rgba(255,255,255,0.72)');
+  g.addColorStop(0.62, 'rgba(255,255,255,0.18)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Re-drops one particle at a legal world position near the camera. */
+function respawnAmbientParticle(this: WorldBuilderThis, i: number, camX: number, camZ: number, zoneId: string, robotActive: boolean, campfireNear: boolean): void {
+  const pos = this.fireflyPoints.geometry.getAttribute('position').array as Float32Array;
+  const vel = this.fireflyVel as Float32Array;
+  const life = this.fireflyLife as Float32Array;
+  const maxLife = this.fireflyMaxLife as Float32Array;
+  const kind = this.fireflyKind as Uint8Array;
+  const rng = this.ambientRng as () => number;
+  let x = 0;
+  let y = -999;
+  let z = 0;
+  let vx = 0;
+  let vz = 0;
+  let vy = 0;
+  let lifetime = 0.5;
+  let particleKind = 0;
+
+  if (robotActive) {
+    particleKind = 3;
+    x = camX + (rng() * 2 - 1) * 22;
+    z = camZ + (rng() * 2 - 1) * 22;
+    y = getTerrainHeight(x, z) + 0.9 + rng() * 2.2;
+    vx = (rng() - 0.5) * 0.22;
+    vz = (rng() - 0.5) * 0.22;
+    vy = 0.06 + rng() * 0.08;
+    lifetime = 5 + rng() * 7;
+  } else if (zoneId === 'woods' || zoneId === 'fen') {
+    particleKind = 1;
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const a = rng() * TAU;
+      const r = 4 + Math.sqrt(rng()) * (AMBIENT_RADIUS - 5);
+      const cx = camX + Math.cos(a) * r;
+      const cz = camZ + Math.sin(a) * r;
+      if (Math.hypot(cx - VILLAGE_CENTER.x, cz - VILLAGE_CENTER.z) < PLAZA_RADIUS + 2.5) continue;
+      if (insideBuilding(cx, cz)) continue;
+      if (distanceToWater(cx, cz) < 0.15) continue;
+      x = cx;
+      z = cz;
+      y = getTerrainHeight(cx, cz) + 0.6 + rng() * 1.8;
+      vx = (rng() - 0.5) * 0.26;
+      vz = (rng() - 0.5) * 0.26;
+      vy = 0;
+      lifetime = 7 + rng() * 9;
+      break;
     }
+  } else if (zoneId === 'summit') {
+    particleKind = 2;
+    const a = rng() * TAU;
+    const r = 4 + Math.sqrt(rng()) * 24;
+    x = camX + Math.cos(a) * r;
+    z = camZ + Math.sin(a) * r;
+    y = getTerrainHeight(x, z) + 0.35 + rng() * 1.2;
+    vx = (rng() - 0.5) * 0.22;
+    vz = (rng() - 0.5) * 0.22;
+    vy = 0.45 + rng() * 0.45;
+    lifetime = 2.4 + rng() * 3.4;
+  } else if (campfireNear && i < 26) {
+    particleKind = 2;
+    x = CAMPFIRE.x + (rng() * 2 - 1) * 0.7;
+    z = CAMPFIRE.z + (rng() * 2 - 1) * 0.7;
+    y = getTerrainHeight(x, z) + 0.35 + rng() * 0.7;
+    vx = (rng() - 0.5) * 0.12;
+    vz = (rng() - 0.5) * 0.12;
+    vy = 0.5 + rng() * 0.4;
+    lifetime = 1.8 + rng() * 2.2;
+  }
+  pos[i * 3] = x;
+  pos[i * 3 + 1] = y;
+  pos[i * 3 + 2] = z;
+  vel[i * 3] = vx;
+  vel[i * 3 + 1] = vy;
+  vel[i * 3 + 2] = vz;
+  life[i] = lifetime;
+  maxLife[i] = lifetime;
+  kind[i] = particleKind;
+}
+
+export function buildFireflies(this: WorldBuilderThis): THREE.Points {
+  const count = AMBIENT_COUNT;
+  const positions = new Float32Array(count * 3);
+  this.fireflyVel = new Float32Array(count * 3);
+  this.fireflyLife = new Float32Array(count);
+  this.fireflyMaxLife = new Float32Array(count);
+  this.fireflyPhase = new Float32Array(count);
+  this.fireflyKind = new Uint8Array(count);
+  this.ambientRng = mulberry32(MAP_SEED ^ 0x1b873593);
+  for (let i = 0; i < count; i++) {
+    this.fireflyPhase[i] = this.ambientRng() * TAU;
+    positions[i * 3 + 1] = -999;
+    this.fireflyLife[i] = 0.05 + this.ambientRng() * 4;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const map = makeGlowSprite();
   const material = new THREE.PointsMaterial({
-    color: 0xffe28a,
-    size: 0.17,
+    color: 0xfde047,
+    size: 0.42,
     sizeAttenuation: true,
+    map,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.82,
     depthWrite: false,
+    alphaTest: 0.01,
     blending: THREE.AdditiveBlending,
     toneMapped: false,
     fog: false,
   });
   const points = new THREE.Points(geometry, material);
-  points.name = 'Fireflies';
+  points.name = 'AmbientParticles';
+  // Anchored permanently at the world origin; particles live in world space.
+  points.position.set(0, 0, 0);
+  points.frustumCulled = false;
+  points.renderOrder = 4;
   this.root.add(points);
+  // Assign before seeding so respawnAmbientParticle can read the position buffer.
+  this.fireflyPoints = points;
+  // Seed the first frame around the starter spawn.
+  const spawn = SPAWN_POINTS[0];
+  const nearZone = ZONES.reduce((best, zn) => {
+    const d = (zn.x - spawn.x) ** 2 + (zn.z - spawn.z) ** 2;
+    const bd = (best.x - spawn.x) ** 2 + (best.z - spawn.z) ** 2;
+    return d < bd ? zn : best;
+  }, ZONES[0]);
+  for (let i = 0; i < count; i++) {
+    respawnAmbientParticle.call(this, i, spawn.x, spawn.z, nearZone.id, false, Math.hypot(CAMPFIRE.x - spawn.x, CAMPFIRE.z - spawn.z) < 38);
+    // Stagger initial expiry so only a few particles respawn per frame.
+    this.fireflyLife[i] *= 0.25 + this.ambientRng() * 0.75;
+  }
   return points;
+}
+
+/** World-space particle motion + per-particle lifetime respawn near the camera. */
+export function updateAmbientParticles(this: WorldBuilderThis, dt: number, time: number, camX: number, camZ: number, underground: boolean, robotActive: boolean): void {
+  const points = this.fireflyPoints as THREE.Points | undefined;
+  if (!points) return;
+  points.position.set(0, 0, 0);
+  points.visible = !underground;
+  if (underground) return;
+  const posAttr = points.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const pos = posAttr.array as Float32Array;
+  const vel = this.fireflyVel as Float32Array;
+  const life = this.fireflyLife as Float32Array;
+  const maxLife = this.fireflyMaxLife as Float32Array;
+  const phase = this.fireflyPhase as Float32Array;
+  const kind = this.fireflyKind as Uint8Array;
+  const step = Math.min(dt, 0.1);
+  let nearestZone = ZONES[0];
+  let nearestSq = Infinity;
+  for (const zone of ZONES) {
+    const dsq = (zone.x - camX) ** 2 + (zone.z - camZ) ** 2;
+    if (dsq < nearestSq) {
+      nearestSq = dsq;
+      nearestZone = zone;
+    }
+  }
+  const campfireNear = Math.hypot(CAMPFIRE.x - camX, CAMPFIRE.z - camZ) < 38;
+  const zoneId = robotActive ? 'robot' : nearestZone.id;
+  const allowedKind = robotActive ? 3
+    : zoneId === 'woods' || zoneId === 'fen' ? 1
+      : zoneId === 'summit' ? 2
+        : campfireNear ? 2 : 0;
+  const counts = [0, 0, 0, 0];
+  for (let i = 0; i < AMBIENT_COUNT; i++) {
+    life[i] -= step;
+    // Expire old-region particles immediately so none linger on the plaza or indoors.
+    if (life[i] > 0 && (allowedKind === 0 || (kind[i] !== 0 && kind[i] !== allowedKind))) life[i] = 0;
+    if (life[i] <= 0) {
+      respawnAmbientParticle.call(this, i, camX, camZ, zoneId, robotActive, campfireNear);
+    }
+    if (life[i] > 0 && pos[i * 3 + 1] > -500) {
+      pos[i * 3] += vel[i * 3] * step;
+      pos[i * 3 + 1] += (Math.sin(time + phase[i]) * 0.35 + vel[i * 3 + 1]) * step;
+      pos[i * 3 + 2] += vel[i * 3 + 2] * step;
+      counts[kind[i]] += 1;
+    }
+  }
+  posAttr.needsUpdate = true;
+  const activeKind = counts[3] >= counts[2] && counts[3] >= counts[1] ? 3 : counts[2] >= counts[1] ? 2 : 1;
+  const activeCount = counts[allowedKind] ?? 0;
+  const mat = points.material as THREE.PointsMaterial;
+  mat.color.setHex(activeKind === 3 ? 0x5be8ff : activeKind === 2 ? 0xff9a4a : 0xfde047);
+  mat.opacity = activeCount > 0 ? 0.82 : 0;
 }
