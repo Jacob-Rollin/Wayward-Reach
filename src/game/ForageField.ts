@@ -31,6 +31,8 @@ export interface ForageNode {
   scale: number;
   readyAt: number;
   taken: boolean;
+  /** Hidden by the F2 world editor. */
+  hidden?: boolean;
 }
 
 export const FORAGE_INFO: Record<ForageKind, { key: string; label: string; verb: string; color: number; xp: number; respawn: number }> = {
@@ -345,12 +347,27 @@ interface KindBatch {
   localIndex: Map<ForageNode, number>;
 }
 
+interface PlacedBush {
+  id: string;
+  node: ForageNode;
+  group: THREE.Group;
+  plant: THREE.Mesh;
+  fruit?: THREE.Mesh;
+}
+
 export class ForageField {
   readonly group = new THREE.Group();
   readonly nodes: ForageNode[] = [];
   private readonly batches = new Map<ForageKind, KindBatch>();
   private readonly dummy = new THREE.Object3D();
   private windTime: { value: number } = { value: 0 };
+  private forageMat!: THREE.MeshLambertMaterial;
+  private berryBushGeo!: THREE.BufferGeometry;
+  private readonly fruitGeos = new Map<ForageKind, THREE.BufferGeometry>();
+  private readonly fruitMats: Partial<Record<ForageKind, THREE.MeshPhongMaterial>> = {};
+  private readonly placedByUid = new Map<string, PlacedBush>();
+  private readonly placedByNode = new Map<ForageNode, PlacedBush>();
+  private readonly originals = new Map<ForageNode, { x: number; z: number; rot: number }>();
 
   constructor(scene: THREE.Scene, canWalk: (x: number, z: number) => boolean) {
     this.group.name = 'ForageField';
@@ -367,6 +384,7 @@ export class ForageField {
         );
     };
     material.customProgramCacheKey = () => 'wayward-forage-sway-v1';
+    this.forageMat = material;
     // Glossy tier-colored fruit clusters tucked onto the shared green KayKit bush.
     const fruitMats: Record<string, THREE.MeshPhongMaterial> = {
       redberries: new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 95, specular: 0xffd0c8, emissive: 0x2a0808, emissiveIntensity: 0.25 }),
@@ -376,6 +394,9 @@ export class ForageField {
       duskberry: new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 95, specular: 0xe9d5ff, emissive: 0x6b21a8, emissiveIntensity: 0.32 }),
       frostberry: new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 95, specular: 0xdff4ff, emissive: 0x0369a1, emissiveIntensity: 0.25 }),
     };
+    for (const [kind, mat] of Object.entries(fruitMats)) {
+      this.fruitMats[kind as ForageKind] = mat;
+    }
     // Exact same sculpted green KayKit Forest Nature bush prefab for every
     // berry kind (including Glowberry) as the Sunvale Redberry crop rows.
     const berryBush = kaykitCropGeometry(
@@ -383,6 +404,7 @@ export class ForageField {
       { height: 0.95, leafColor: 0x2f7a3a, trunkColor: 0x5a3d24, uniformTint: 0x3f8a45, tintStrength: 0.3 },
       buildBerryBushFallback,
     );
+    this.berryBushGeo = berryBush;
     // Slender golden wheat stalks only: no blocky KayKit shrub placeholders.
     const wheatCrop = merged(buildWheat());
 
@@ -398,6 +420,10 @@ export class ForageField {
       ironbarkMoss: { plant: merged(buildMoss()) },
       firepepper: { plant: merged([...buildFirepepperBase(), ...buildPepperPods()]) },
     };
+
+    for (const [kind, geo] of Object.entries(geometries)) {
+      if (geo.fruit) this.fruitGeos.set(kind as ForageKind, geo.fruit);
+    }
 
     // Placement candidates grouped by kind, then one InstancedMesh per kind.
     const placedByKind = new Map<ForageKind, ForageNode[]>();
@@ -476,28 +502,38 @@ export class ForageField {
       };
       this.batches.set(kind, batch);
     }
+    for (const node of this.nodes) this.originals.set(node, { x: node.x, z: node.z, rot: node.rot });
     this.paintAll();
     scene.add(this.group);
   }
 
   private paintNode(node: ForageNode): void {
-    const batch = this.batches.get(node.kind);
-    if (!batch) return;
-    const index = batch.localIndex.get(node) ?? 0;
     const berryKind = isBerryKind(node.kind);
     // Wheat clusters and KayKit berry shrubs sit on top of the plowed soil / grass at y = 0.08.
     const baseY = node.kind === 'wheat' || berryKind ? 0.08 : 0;
+    const placed = this.placedByNode.get(node);
+    if (placed) {
+      placed.group.position.set(node.x, baseY, node.z);
+      placed.group.rotation.y = node.rot;
+      placed.group.scale.setScalar(node.hidden ? 0 : node.scale);
+      placed.plant.visible = !(node.taken && !berryKind);
+      if (placed.fruit) placed.fruit.visible = !node.taken;
+      return;
+    }
+    const batch = this.batches.get(node.kind);
+    if (!batch) return;
+    const index = batch.localIndex.get(node) ?? 0;
     this.dummy.position.set(node.x, baseY, node.z);
     this.dummy.rotation.set(0, node.rot, 0);
     // Harvested berry bushes keep their leafy shrub and only hide the fruit.
-    this.dummy.scale.setScalar(node.taken && !berryKind ? 0 : node.scale);
+    this.dummy.scale.setScalar(node.hidden || (node.taken && !berryKind) ? 0 : node.scale);
     this.dummy.updateMatrix();
     batch.plant.setMatrixAt(index, this.dummy.matrix);
     batch.plant.instanceMatrix.needsUpdate = true;
     if (batch.fruit) {
       const fruitIndex = batch.fruitNodes.indexOf(node);
       if (fruitIndex >= 0) {
-        this.dummy.scale.setScalar(node.taken ? 0 : node.scale);
+        this.dummy.scale.setScalar(node.hidden || node.taken ? 0 : node.scale);
         this.dummy.updateMatrix();
         batch.fruit.setMatrixAt(fruitIndex, this.dummy.matrix);
         batch.fruit.instanceMatrix.needsUpdate = true;
@@ -518,7 +554,7 @@ export class ForageField {
     let best: ForageNode | null = null;
     let bestDist = maxDist;
     for (const node of this.nodes) {
-      if (node.taken) continue;
+      if (node.taken || node.hidden) continue;
       const dist = Math.hypot(node.x - x, node.z - z);
       if (dist <= bestDist) {
         bestDist = dist;
@@ -552,5 +588,93 @@ export class ForageField {
       node.readyAt = now;
     }
     this.paintAll();
+  }
+
+  // ---------------------------------------------------------------------------
+  // F2 world editor support: existing bushes can move/hide, added bushes live
+  // as standalone groups with the same harvest, respawn and nearest lookup.
+  // ---------------------------------------------------------------------------
+
+  editorNodes(): ForageNode[] {
+    return this.nodes;
+  }
+
+  editorOriginal(node: ForageNode): { x: number; z: number; rot: number } | null {
+    return this.originals.get(node) ?? null;
+  }
+
+  editorIsPlaced(node: ForageNode): boolean {
+    return this.placedByNode.has(node);
+  }
+
+  editorPlacedUid(node: ForageNode): string | null {
+    return this.placedByNode.get(node)?.id ?? null;
+  }
+
+  editorMoveNode(node: ForageNode, x: number, z: number, rot: number): void {
+    node.x = x;
+    node.z = z;
+    node.rot = rot;
+    this.paintNode(node);
+  }
+
+  editorSetHidden(node: ForageNode, hidden: boolean): void {
+    if (hidden) node.hidden = true;
+    else delete node.hidden;
+    this.paintNode(node);
+  }
+
+  /** Adds a standalone berry bush with full harvest and respawn behaviour. */
+  addPlacedBush(id: string, kind: ForageKind, x: number, z: number, rot: number, scale = 1): ForageNode | null {
+    if (!WILD_BERRY_KINDS.includes(kind)) return null;
+    const existing = this.placedByUid.get(id);
+    if (existing) {
+      this.editorMoveNode(existing.node, x, z, rot);
+      return existing.node;
+    }
+    const group = new THREE.Group();
+    group.name = `PlacedForage-${id}`;
+    const plant = new THREE.Mesh(this.berryBushGeo, this.forageMat);
+    plant.name = `PlacedBush-${kind}`;
+    plant.frustumCulled = false;
+    group.add(plant);
+    let fruit: THREE.Mesh | undefined;
+    const fruitGeo = this.fruitGeos.get(kind);
+    const fruitMat = this.fruitMats[kind];
+    if (fruitGeo && fruitMat) {
+      fruit = new THREE.Mesh(fruitGeo, fruitMat);
+      fruit.name = `PlacedBushFruit-${kind}`;
+      fruit.frustumCulled = false;
+      group.add(fruit);
+    }
+    const node: ForageNode = {
+      index: this.nodes.length,
+      kind,
+      x,
+      z,
+      rot,
+      scale,
+      readyAt: 0,
+      taken: false,
+    };
+    const entry: PlacedBush = { id, node, group, plant, fruit };
+    this.placedByUid.set(id, entry);
+    this.placedByNode.set(node, entry);
+    this.nodes.push(node);
+    group.position.set(x, 0.08, z);
+    this.group.add(group);
+    this.paintNode(node);
+    return node;
+  }
+
+  removePlacedBush(id: string): boolean {
+    const entry = this.placedByUid.get(id);
+    if (!entry) return false;
+    this.placedByUid.delete(id);
+    this.placedByNode.delete(entry.node);
+    entry.group.removeFromParent();
+    const index = this.nodes.indexOf(entry.node);
+    if (index >= 0) this.nodes.splice(index, 1);
+    return true;
   }
 }

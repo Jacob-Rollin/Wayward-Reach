@@ -183,7 +183,9 @@ import type {
   ScreenPoint,
 } from './types';
 import { World, type InteractionTarget, type ResourceNode, type TiledLootChest } from './World';
-import { ForageField, FORAGE_INFO, type ForageNode } from './ForageField';
+import { ForageField, FORAGE_INFO, type ForageKind, type ForageNode } from './ForageField';
+import { WorldEditor } from '../editor/worldEditor';
+import { getActiveOverrides } from '../editor/worldOverrides';
 import {
   damageSunvaleSheep,
   shearSunvaleSheep,
@@ -497,6 +499,7 @@ export class Game {
   private jetDashing = false;
   private jetTrailTimer = 0;
   private forage!: ForageField;
+  private editor!: WorldEditor;
   private lastGuardKey = '';
   private parryRing: THREE.Mesh;
   private parryRingClock = 0;
@@ -664,6 +667,7 @@ export class Game {
       this.damagePlayer(damage, fromX, fromZ, { wolf });
     };
     this.forage = new ForageField(this.scene, (x, z) => this.world.canWalk(x, z));
+    this.applyInitialWorldOverrides();
     this.buildPreviewRig();
     this.sparkSystem = new SparkPool(this.scene);
     this.arrowSystem = new ArrowPool(this.scene);
@@ -730,6 +734,17 @@ export class Game {
     this.input.onRationPressed = () => this.handleRationPressedImmediate();
     this.input.onBlockPressed = () => this.handleBlockPressedImmediate();
     this.input.onDodgePressed = () => this.handleDodgePressedImmediate();
+
+    this.editor = new WorldEditor({
+      canvas: this.canvas,
+      camera: this.camera,
+      scene: this.scene,
+      world: this.world,
+      forage: this.forage,
+      input: this.input,
+      canEnter: () => this.playing && this.alive && !this.downed && !this.dungeonId && this.zoneId !== 'robot',
+      notify: (message) => this.events.onToast?.(message),
+    });
 
     this.rafId = window.requestAnimationFrame(this.loop);
   }
@@ -944,7 +959,33 @@ export class Game {
   // Session control
   // ---------------------------------------------------------------------------
 
+  /** Applies the loaded non-destructive override patch to world resources, props and forage bushes. */
+  private applyInitialWorldOverrides(): void {
+    const overrides = getActiveOverrides();
+    this.world.applyWorldOverrides(overrides);
+    for (const item of overrides.added) {
+      if (!item.prefab.startsWith('bush:')) continue;
+      const kind = item.prefab.slice(5) as ForageKind;
+      if (!(kind in FORAGE_INFO)) continue;
+      this.forage.addPlacedBush(item.uid, kind, item.x, item.z, item.rotY);
+    }
+    const forageById = (id: string): ForageNode | undefined => {
+      if (!id.startsWith('forage-')) return undefined;
+      const index = Number(id.slice(7));
+      return this.forage.editorNodes().find((node) => node.index === index && !this.forage.editorIsPlaced(node));
+    };
+    for (const [id, transform] of Object.entries(overrides.moved)) {
+      const node = forageById(id);
+      if (node) this.forage.editorMoveNode(node, transform.x, transform.z, transform.rotY);
+    }
+    for (const id of overrides.hidden) {
+      const node = forageById(id);
+      if (node) this.forage.editorSetHidden(node, true);
+    }
+  }
+
   startPlaying(profile: PlayerProfile, slot: number, resetProgress = true, savedData?: unknown): void {
+    if (this.editor?.active) this.editor.deactivate();
     const color = ((Math.floor(profile.color) % PLAYER_THEMES.length) + PLAYER_THEMES.length) % PLAYER_THEMES.length;
     const appearance = sanitizeAppearance(profile.appearance);
     this.localProfile = { name: profile.name, color, appearance };
@@ -3485,8 +3526,21 @@ export class Game {
     if (this.hitStopRemaining > 0) this.hitStopRemaining = Math.max(0, this.hitStopRemaining - dt);
 
     this.input.update();
+    const editorActive = this.editor?.active === true;
 
-    if (this.playing && !this.paused) {
+    if (editorActive) {
+      // Freeze gameplay simulation while the F2 editor owns the camera/input.
+      this.input.consumeAttack();
+      this.input.consumeInteract();
+      this.input.consumeTap();
+      this.input.consumeRation();
+      this.input.consumeBlockPress();
+      this.input.consumeHome();
+      this.input.consumeOrbit();
+      this.input.consumeZoom();
+      this.currentTarget = null;
+      this.character.setLocomotion('idle');
+    } else if (this.playing && !this.paused) {
       this.updatePlaying(simDt);
     } else {
       this.input.consumeAttack();
@@ -3516,7 +3570,7 @@ export class Game {
     const bossTargets = this.bossTargetScratch;
     bossTargets.length = 0;
     let targetCount = 0;
-    if (this.playing && this.alive && !this.downed && !this.paused) {
+    if (this.playing && this.alive && !this.downed && !this.paused && !editorActive) {
       const slot = this.bossTargetPool[targetCount++];
       slot.x = worldPlayerPos.x;
       slot.z = worldPlayerPos.z;
@@ -3531,9 +3585,9 @@ export class Game {
         bossTargets.push(slot);
       }
     }
-    this.world.update(simDt, this.elapsed, {
+    this.world.update(editorActive ? 0 : simDt, this.elapsed, {
       playerPos: worldPlayerPos,
-      playerAlive: this.playing && this.alive && !this.paused,
+      playerAlive: this.playing && this.alive && !this.paused && !editorActive,
       onEnemyStrike: this.handleEnemyStrike,
       onBossImpact: this.handleBossImpactEvent,
       bossTargets,
@@ -3554,7 +3608,8 @@ export class Game {
     this.updateLevelUpBeams(dt);
     this.groundLoot.update(this.elapsed, this.playing ? this.groundDrops : []);
     this.updateCombatFx(dt);
-    this.updateCamera(dt);
+    if (editorActive) this.editor.update(dt);
+    else this.updateCamera(dt);
     this.updateSun();
     this.emitAmbience(worldPlayerPos.x, worldPlayerPos.z);
     this.syncPreviewScene();

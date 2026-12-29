@@ -268,6 +268,8 @@ export interface ResourceNode {
   visual: THREE.Group;
   depletedVisual: THREE.Group;
   extraTop: THREE.Object3D | null;
+  /** Runtime node placed by the F2 world editor (standalone group, not merged). */
+  editorAdded?: boolean;
 }
 
 export interface GatherResult {
@@ -718,6 +720,48 @@ import {
 } from '../world/tiled/tiledRuntime';
 import type { FishingWaterKind } from './simulation/fishing';
 import type { ForageNode } from './ForageField';
+import type { WorldOverrides } from '../editor/worldOverrides';
+
+export interface EditorNodeInfo {
+  node: ResourceNode;
+  label: string;
+  category: 'tree' | 'ore';
+  x: number;
+  z: number;
+  rotY: number;
+  y: number;
+  addedUid: string | null;
+}
+
+export interface EditorPropInfo {
+  uid: string;
+  prefab: string;
+  label: string;
+  x: number;
+  z: number;
+  rotY: number;
+  root: THREE.Object3D;
+}
+
+interface EditorLocalCollider {
+  x: number;
+  z: number;
+  x2?: number;
+  z2?: number;
+  r: number;
+}
+
+interface EditorPropEntry {
+  uid: string;
+  prefab: string;
+  label: string;
+  root: THREE.Group;
+  x: number;
+  z: number;
+  rotY: number;
+  localColliders: EditorLocalCollider[];
+  colliders: CircleCollider[];
+}
 
 export interface WorldOptions {
   /**
@@ -1018,6 +1062,13 @@ export class World {
   private lastTime = 0;
   private readonly nodeGrid = new Map<number, ResourceNode[]>();
   private nearbyNodes: ResourceNode[] = [];
+  private readonly editorOrigins = new Map<ResourceNode, { x: number; z: number; rotY: number }>();
+  private readonly treeColliders = new Map<ResourceNode, CircleCollider>();
+  private readonly editorHiddenNodes = new Set<ResourceNode>();
+  private readonly editorAddedNodes = new Map<string, ResourceNode>();
+  private readonly editorAddedNodeUid = new Map<ResourceNode, string>();
+  private readonly editorAddedProps = new Map<string, EditorPropEntry>();
+  private editorPaused = false;
 
   /** Number of 150ms simulation steps run since reset (QA helper). */
   get simTicks(): number {
@@ -1273,6 +1324,7 @@ export class World {
     this.buildWaterColliders();
     this.buildColliderGrid();
     this.buildNodeGrid();
+    this.captureEditorOrigins();
     this.freezeStaticMatrices();
     this.prepareGraphicsToggle();
     this.setGraphicsQuality(loadGraphicsQuality());
@@ -5373,41 +5425,46 @@ export class World {
     depletedVisual.visible = false;
   }
 
+  /** Builds (once per kind/variant) the baked tree canopy + trunk prototypes. */
+  private ensureTreeProto(treeKind: TreeKind, variant: number): string {
+    // Four baked colour variants per tree kind give natural per-tree foliage variation.
+    const key = `${treeKind}:${((variant % 4) + 4) % 4}`;
+    if (this.treeProtos.has(key)) return key;
+    const protoVisual = new THREE.Group();
+    const protoDepleted = new THREE.Group();
+    const anchor = this.buildTreePrototype(treeKind, variant, protoVisual, protoDepleted);
+    const parts = this.pendingTreeParts;
+    if (parts?.leaf) {
+      // Canopy stays a clean stylised green/violet mesh; bark lives on the
+      // separate trunk/branch geometry rendered through dedicated PBR bark.
+      const leafGeo = parts.leaf;
+      leafGeo.translate(0, -0.15, 0);
+      leafGeo.computeBoundingBox();
+      leafGeo.computeBoundingSphere();
+      this.treeProtos.set(key, leafGeo);
+      if (parts.trunk) {
+        const trunkGeo = parts.trunk;
+        trunkGeo.translate(0, -0.15, 0);
+        trunkGeo.computeBoundingBox();
+        trunkGeo.computeBoundingSphere();
+        this.treeTrunkProtos.set(key, trunkGeo);
+      }
+    } else {
+      const protoGeo = this.bakeColoredGeometry(protoVisual);
+      // Sink every trunk 0.15 units into the terrain so nothing floats.
+      protoGeo.translate(0, -0.15, 0);
+      protoGeo.computeBoundingBox();
+      protoGeo.computeBoundingSphere();
+      this.treeProtos.set(key, protoGeo);
+    }
+    this.treeProtoAnchor.set(key, anchor);
+    if (!this.stumpProto) this.stumpProto = this.bakeColoredGeometry(protoDepleted);
+    return key;
+  }
+
   private buildTree(layout: GatherableLayout): void {
     const treeKind = layout.kind as TreeKind;
-    // Four baked colour variants per tree kind give natural per-tree foliage variation.
-    const key = `${treeKind}:${((layout.variant % 4) + 4) % 4}`;
-    if (!this.treeProtos.has(key)) {
-      const protoVisual = new THREE.Group();
-      const protoDepleted = new THREE.Group();
-      const anchor = this.buildTreePrototype(treeKind, layout.variant, protoVisual, protoDepleted);
-      const parts = this.pendingTreeParts;
-      if (parts?.leaf) {
-        // Canopy stays a clean stylised green/violet mesh; bark lives on the
-        // separate trunk/branch geometry rendered through dedicated PBR bark.
-        const leafGeo = parts.leaf;
-        leafGeo.translate(0, -0.15, 0);
-        leafGeo.computeBoundingBox();
-        leafGeo.computeBoundingSphere();
-        this.treeProtos.set(key, leafGeo);
-        if (parts.trunk) {
-          const trunkGeo = parts.trunk;
-          trunkGeo.translate(0, -0.15, 0);
-          trunkGeo.computeBoundingBox();
-          trunkGeo.computeBoundingSphere();
-          this.treeTrunkProtos.set(key, trunkGeo);
-        }
-      } else {
-        const protoGeo = this.bakeColoredGeometry(protoVisual);
-        // Sink every trunk 0.15 units into the terrain so nothing floats.
-        protoGeo.translate(0, -0.15, 0);
-        protoGeo.computeBoundingBox();
-        protoGeo.computeBoundingSphere();
-        this.treeProtos.set(key, protoGeo);
-      }
-      this.treeProtoAnchor.set(key, anchor);
-      if (!this.stumpProto) this.stumpProto = this.bakeColoredGeometry(protoDepleted);
-    }
+    const key = this.ensureTreeProto(treeKind, layout.variant);
     const info = TREE_INFO[treeKind];
     const root = new THREE.Group();
     root.name = layout.id;
@@ -5442,7 +5499,9 @@ export class World {
     this.nodeById.set(node.id, node);
     // Solid trunk collider in the shared player/entity obstacle solver so no
     // hero, wild animal or enemy can ever walk through a tree trunk.
-    this.colliders.push({ x: layout.x, z: layout.z, radius: 0.65, tag: 'tree-trunk' });
+    const treeCollider: CircleCollider = { x: layout.x, z: layout.z, radius: 0.65, tag: 'tree-trunk' };
+    this.colliders.push(treeCollider);
+    this.treeColliders.set(node, treeCollider);
     this.registerResourceInstance(node, 'tree', key, layout.rotation, layout.scale);
   }
 
@@ -5815,7 +5874,10 @@ export class World {
       for (let cz = minCz; cz <= maxCz; cz++) {
         const list = this.nodeGrid.get(this.nodeGridKey(cx, cz));
         if (!list) continue;
-        for (const node of list) fn(node);
+        for (const node of list) {
+          if (this.editorHiddenNodes.has(node)) continue;
+          fn(node);
+        }
       }
     }
   }
@@ -6172,19 +6234,26 @@ export class World {
   private setNodeDepleted(node: ResourceNode, depleted: boolean): void {
     const changed = node.depleted !== depleted;
     node.depleted = depleted;
-    node.visual.visible = !depleted;
+    const hiddenByEditor = this.editorHiddenNodes.has(node);
+    node.visual.visible = !depleted && !hiddenByEditor;
     node.depletedVisual.visible = false;
     if (depleted) node.shake = 0;
     // Active ore boulders block the player and enemies; mined-out rocks release the collider.
     const rockCollider = this.rockColliders.get(node);
-    if (rockCollider) rockCollider.disabled = depleted;
+    if (rockCollider) rockCollider.disabled = depleted || hiddenByEditor;
+    if (node.editorAdded) {
+      node.visual.visible = !depleted && !hiddenByEditor;
+      node.depletedVisual.visible = depleted && !hiddenByEditor && node.depletedVisual.children.length > 0;
+      return;
+    }
     const oreSlot = this.oreRockSlots.get(node);
     if (oreSlot) {
       // Depleted state: hide crystals and the full boulder via zero-scale
       // instance matrices and reveal the low cracked rubble mound (0.32 tall).
-      oreSlot.crystals.setMatrixAt(oreSlot.index, depleted ? this.zeroMatrix : oreSlot.base);
-      oreSlot.rocks.setMatrixAt(oreSlot.index, depleted ? this.zeroMatrix : oreSlot.base);
-      oreSlot.rubble.setMatrixAt(oreSlot.index, depleted ? oreSlot.base : this.zeroMatrix);
+      const showRock = !depleted && !hiddenByEditor;
+      oreSlot.crystals.setMatrixAt(oreSlot.index, showRock ? oreSlot.base : this.zeroMatrix);
+      oreSlot.rocks.setMatrixAt(oreSlot.index, showRock ? oreSlot.base : this.zeroMatrix);
+      oreSlot.rubble.setMatrixAt(oreSlot.index, !hiddenByEditor && depleted ? oreSlot.base : this.zeroMatrix);
       oreSlot.crystals.instanceMatrix.needsUpdate = true;
       oreSlot.rocks.instanceMatrix.needsUpdate = true;
       oreSlot.rubble.instanceMatrix.needsUpdate = true;
@@ -6197,6 +6266,19 @@ export class World {
     }
     const slot = this.resourceSlots.get(node);
     const meta = this.resourceMeta.get(node);
+    if (hiddenByEditor) {
+      if (slot) {
+        const hiddenPos = slot.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        (hiddenPos.array as Float32Array).fill(0, slot.start * 3, (slot.start + slot.count) * 3);
+        hiddenPos.needsUpdate = true;
+        if (slot.depletedMesh) slot.depletedMesh.visible = false;
+      }
+      if (trunkSlot) {
+        trunkSlot.mesh.setMatrixAt(trunkSlot.index, this.zeroMatrix);
+        trunkSlot.mesh.instanceMatrix.needsUpdate = true;
+      }
+      return;
+    }
     if (!slot || !meta || !changed) return;
     // Event-driven only: collapse/restore this tree or rock's vertex range in
     // the chunk mesh, and swap in a small stump/rubble mesh while depleted.
@@ -6517,6 +6599,7 @@ export class World {
 
   /** 150ms tick: resource respawn timers, enemy/boss AI, herd movement and 40-unit culling. */
   private runIntervalTick(): void {
+    if (this.editorPaused) return;
     const options = this.lastOptions;
     if (!options) return;
     const px = options.playerPos.x;
@@ -6528,6 +6611,7 @@ export class World {
 
   /** Per-frame fauna update: smooth dt movement, turning and AnimationMixer steps. */
   tickFauna(dt: number, time: number, px: number, pz: number, sneaking = false): void {
+    if (this.editorPaused) return;
     const step = Math.min(Math.max(dt, 0), 0.05);
     this.herd.update(step, time, px, pz, this.stepCreature);
     this.wildlife.update(step, time, px, pz, sneaking, this.stepCreature, (ax, az, bx, bz) => this.hasLineOfSight(ax, az, bx, bz));
@@ -6842,6 +6926,637 @@ export class World {
       if (options.hostBoss) boss.updateVisual(dt, time, alpha);
       else boss.updateRemote(dt, time);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // F2 World Override Editor support
+  // ---------------------------------------------------------------------------
+
+  setEditorPaused(paused: boolean): void {
+    this.editorPaused = paused;
+  }
+
+  private captureEditorOrigins(): void {
+    for (const [node, meta] of this.resourceMeta) {
+      this.editorOrigins.set(node, { x: node.x, z: node.z, rotY: meta.rotY });
+    }
+  }
+
+  private composeEditorBase(x: number, z: number, rotY: number, scale: number): THREE.Matrix4 {
+    return new THREE.Matrix4().compose(
+      new THREE.Vector3(x, getTerrainHeight(x, z), z),
+      new THREE.Quaternion().setFromAxisAngle(this.yAxis, rotY),
+      new THREE.Vector3(scale, scale, scale),
+    );
+  }
+
+  /** Rebuilds spatial hashes after editor moves/additions/removals. */
+  refreshEditorSpatialIndexes(): void {
+    this.buildColliderGrid();
+    this.buildNodeGrid();
+  }
+
+  private removeCollider(collider: CircleCollider): void {
+    const index = this.colliders.indexOf(collider);
+    if (index >= 0) this.colliders.splice(index, 1);
+  }
+
+  private editorMaterial(hex: number, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({ color: hex, emissive, emissiveIntensity, flatShading: true });
+  }
+
+  getEditorNodeInfos(): EditorNodeInfo[] {
+    const out: EditorNodeInfo[] = [];
+    for (const node of this.allNodes) {
+      if (node.kind === 'fish') continue;
+      if (this.editorHiddenNodes.has(node)) continue;
+      const rotY = node.editorAdded
+        ? node.root.rotation.y
+        : (this.resourceMeta.get(node)?.rotY ?? 0);
+      out.push({
+        node,
+        label: node.name,
+        category: node.kind === 'rock' ? 'ore' : 'tree',
+        x: node.x,
+        z: node.z,
+        rotY,
+        y: getTerrainHeight(node.x, node.z) + node.anchorY * 0.55,
+        addedUid: this.editorAddedNodeUid.get(node) ?? null,
+      });
+    }
+    return out;
+  }
+
+  editorAddedPropInfos(): EditorPropInfo[] {
+    return Array.from(this.editorAddedProps.values()).map((entry) => ({
+      uid: entry.uid,
+      prefab: entry.prefab,
+      label: entry.label,
+      x: entry.x,
+      z: entry.z,
+      rotY: entry.rotY,
+      root: entry.root,
+    }));
+  }
+
+  editorOriginalTransform(node: ResourceNode): { x: number; z: number; rotY: number } | null {
+    const origin = this.editorOrigins.get(node);
+    return origin ? { ...origin } : null;
+  }
+
+  editorIsHidden(node: ResourceNode): boolean {
+    return this.editorHiddenNodes.has(node);
+  }
+
+  editorNodeTransform(node: ResourceNode): { x: number; z: number; rotY: number } {
+    const rotY = node.editorAdded
+      ? node.root.rotation.y
+      : (this.resourceMeta.get(node)?.rotY ?? 0);
+    return { x: node.x, z: node.z, rotY };
+  }
+
+  /** Moves/rotates an existing merged node (re-bakes its slice) or an added group. */
+  editorMoveNode(node: ResourceNode, x: number, z: number, rotY: number): void {
+    const oldX = node.x;
+    const oldZ = node.z;
+    const col = this.treeColliders.get(node) ?? this.rockColliders.get(node);
+    if (node.editorAdded) {
+      node.x = x;
+      node.z = z;
+      node.root.position.set(x, getTerrainHeight(x, z), z);
+      node.root.rotation.y = rotY;
+      if (col) {
+        col.x = x;
+        col.z = z;
+      }
+      return;
+    }
+    const meta = this.resourceMeta.get(node);
+    if (!meta) return;
+    const oldRot = meta.rotY;
+    const hidden = this.editorHiddenNodes.has(node);
+    node.x = x;
+    node.z = z;
+    meta.rotY = rotY;
+    const newBase = this.composeEditorBase(x, z, rotY, meta.scale);
+    meta.base = newBase;
+
+    // Re-bake merged canopy/rock vertex slice with delta rotation + new ground height.
+    const slot = this.resourceSlots.get(node);
+    if (slot) {
+      const rot = rotY - oldRot;
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
+      const oldY = getTerrainHeight(oldX, oldZ);
+      const newY = getTerrainHeight(x, z);
+      const src = slot.mainPos;
+      const next = new Float32Array(src.length);
+      for (let i = 0; i < src.length; i += 3) {
+        const dx = src[i] - oldX;
+        const dz = src[i + 2] - oldZ;
+        next[i] = x + dx * cos + dz * sin;
+        next[i + 1] = src[i + 1] + (newY - oldY);
+        next[i + 2] = z - dx * sin + dz * cos;
+      }
+      slot.mainPos = next;
+      const pos = slot.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      if (!node.depleted && !hidden) arr.set(next, slot.start * 3);
+      else arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
+      pos.needsUpdate = true;
+      if (slot.depletedMesh) {
+        slot.depletedMesh.position.set(x, 0, z);
+        slot.depletedMesh.rotation.y = rotY;
+        slot.depletedMesh.updateMatrix();
+      }
+    }
+
+    const trunkSlot = this.treeTrunkSlots.get(node);
+    if (trunkSlot) {
+      trunkSlot.base = newBase;
+      trunkSlot.mesh.setMatrixAt(trunkSlot.index, hidden || node.depleted ? this.zeroMatrix : newBase);
+      trunkSlot.mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    const oreSlot = this.oreRockSlots.get(node);
+    if (oreSlot) {
+      oreSlot.base = newBase;
+      const showRock = !node.depleted && !hidden;
+      oreSlot.rocks.setMatrixAt(oreSlot.index, showRock ? newBase : this.zeroMatrix);
+      oreSlot.crystals.setMatrixAt(oreSlot.index, showRock ? newBase : this.zeroMatrix);
+      oreSlot.rubble.setMatrixAt(oreSlot.index, !hidden && node.depleted ? newBase : this.zeroMatrix);
+      oreSlot.rocks.instanceMatrix.needsUpdate = true;
+      oreSlot.crystals.instanceMatrix.needsUpdate = true;
+      oreSlot.rubble.instanceMatrix.needsUpdate = true;
+    }
+
+    if (col) {
+      col.x = x;
+      col.z = z;
+    }
+  }
+
+  /** Hides or restores an existing node's merged visuals and colliders. */
+  editorSetHidden(node: ResourceNode, hidden: boolean): void {
+    if (hidden) this.editorHiddenNodes.add(node);
+    else this.editorHiddenNodes.delete(node);
+    if (node.editorAdded) {
+      node.root.visible = !hidden;
+      const col = this.treeColliders.get(node) ?? this.rockColliders.get(node);
+      if (col) col.disabled = hidden || node.depleted;
+      return;
+    }
+    const depleted = node.depleted;
+    const slot = this.resourceSlots.get(node);
+    if (slot) {
+      const pos = slot.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      if (hidden || depleted) arr.fill(0, slot.start * 3, (slot.start + slot.count) * 3);
+      else arr.set(slot.mainPos, slot.start * 3);
+      pos.needsUpdate = true;
+      if (slot.depletedMesh) slot.depletedMesh.visible = !hidden && depleted;
+    }
+    const trunkSlot = this.treeTrunkSlots.get(node);
+    if (trunkSlot) {
+      trunkSlot.mesh.setMatrixAt(trunkSlot.index, hidden || depleted ? this.zeroMatrix : trunkSlot.base);
+      trunkSlot.mesh.instanceMatrix.needsUpdate = true;
+    }
+    const oreSlot = this.oreRockSlots.get(node);
+    if (oreSlot) {
+      const showRock = !hidden && !depleted;
+      oreSlot.rocks.setMatrixAt(oreSlot.index, showRock ? oreSlot.base : this.zeroMatrix);
+      oreSlot.crystals.setMatrixAt(oreSlot.index, showRock ? oreSlot.base : this.zeroMatrix);
+      oreSlot.rubble.setMatrixAt(oreSlot.index, !hidden && depleted ? oreSlot.base : this.zeroMatrix);
+      oreSlot.rocks.instanceMatrix.needsUpdate = true;
+      oreSlot.crystals.instanceMatrix.needsUpdate = true;
+      oreSlot.rubble.instanceMatrix.needsUpdate = true;
+    }
+    const rockCollider = this.rockColliders.get(node);
+    if (rockCollider) rockCollider.disabled = hidden || depleted;
+    const treeCollider = this.treeColliders.get(node);
+    if (treeCollider) treeCollider.disabled = hidden;
+  }
+
+  /** Resets an existing node to its unmodified base-world position/rotation. */
+  editorResetNode(node: ResourceNode): void {
+    const origin = this.editorOrigins.get(node);
+    if (!origin) return;
+    if (this.editorHiddenNodes.has(node)) this.editorSetHidden(node, false);
+    this.editorMoveNode(node, origin.x, origin.z, origin.rotY);
+  }
+
+  private addEditorTree(uid: string, treeKind: TreeKind, x: number, z: number, rotY: number): ResourceNode {
+    const key = this.ensureTreeProto(treeKind, 0);
+    const protoGeo = this.treeProtos.get(key)!;
+    const trunkGeo = this.treeTrunkProtos.get(key);
+    const info = TREE_INFO[treeKind];
+    const visualScale = fitPropScale(propGeometryHeight(protoGeo), 1, TREE_PROP_HEIGHT_RANGE);
+    const root = new THREE.Group();
+    root.name = `editor-${uid}`;
+    const visual = new THREE.Group();
+    const depletedVisual = new THREE.Group();
+    const canopy = new THREE.Mesh(protoGeo, this.gltfTreeMat);
+    canopy.castShadow = true;
+    canopy.receiveShadow = true;
+    visual.add(canopy);
+    if (trunkGeo) {
+      const trunk = new THREE.Mesh(trunkGeo, this.barkMaterialFor(treeKind));
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      visual.add(trunk);
+    }
+    if (this.stumpProto) {
+      const stump = new THREE.Mesh(this.stumpProto, this.instancedPropMat);
+      stump.name = `Stump-${uid}`;
+      stump.castShadow = true;
+      stump.receiveShadow = true;
+      depletedVisual.add(stump);
+    } else {
+      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 0.58, 6), this.shared.trunkMat);
+      stump.position.y = 0.29;
+      depletedVisual.add(stump);
+    }
+    visual.scale.setScalar(visualScale);
+    depletedVisual.scale.setScalar(visualScale);
+    depletedVisual.visible = false;
+    root.add(visual, depletedVisual);
+    root.position.set(x, getTerrainHeight(x, z), z);
+    root.rotation.y = rotY;
+    this.root.add(root);
+    const node: ResourceNode = {
+      id: `editor-${uid}`,
+      kind: treeKind,
+      oreTier: 'none',
+      treeKind,
+      fishKind: 'none',
+      name: info.name,
+      x,
+      z,
+      radius: 0.55,
+      anchorY: propGeometryHeight(protoGeo) * visualScale,
+      hitsLeft: info.hits,
+      maxHits: info.hits,
+      depleted: false,
+      respawnAt: 0,
+      shake: 0,
+      scale: 1,
+      chunkIndex: this.chunkIndexAt(x, z),
+      root,
+      visual,
+      depletedVisual,
+      extraTop: null,
+      editorAdded: true,
+    };
+    const collider: CircleCollider = { x, z, radius: 0.65, tag: 'tree-trunk' };
+    this.colliders.push(collider);
+    this.treeColliders.set(node, collider);
+    this.trees.push(node);
+    this.allNodes.push(node);
+    this.nodeById.set(node.id, node);
+    this.editorAddedNodes.set(uid, node);
+    this.editorAddedNodeUid.set(node, uid);
+    return node;
+  }
+
+  private addEditorRock(uid: string, oreTier: OreKind, x: number, z: number, rotY: number): ResourceNode {
+    const key: string = oreTier;
+    if (!this.rockProtos.has(key)) {
+      this.rockProtos.set(key, this.makeOreBoulderGeometry());
+      this.rockCrystalProtos.set(key, this.makeOreCrystalGeometry(oreTier));
+    }
+    const info = ORE_INFO[oreTier];
+    const root = new THREE.Group();
+    root.name = `editor-${uid}`;
+    const visual = new THREE.Group();
+    const depletedVisual = new THREE.Group();
+    const boulder = new THREE.Mesh(this.rockProtos.get(key)!, this.oreRockPbrMaterial());
+    boulder.castShadow = true;
+    boulder.receiveShadow = true;
+    visual.add(boulder);
+    const crystals = new THREE.Mesh(this.rockCrystalProtos.get(key)!, this.oreCrystalMaterial(oreTier));
+    crystals.castShadow = true;
+    visual.add(crystals);
+    const rubble = new THREE.Mesh(this.makeOreRubbleGeometry(), this.oreRubblePbrMaterial());
+    rubble.castShadow = true;
+    rubble.receiveShadow = true;
+    depletedVisual.add(rubble);
+    depletedVisual.visible = false;
+    root.add(visual, depletedVisual);
+    root.position.set(x, getTerrainHeight(x, z), z);
+    root.rotation.y = rotY;
+    this.root.add(root);
+    const node: ResourceNode = {
+      id: `editor-${uid}`,
+      kind: 'rock',
+      oreTier,
+      treeKind: 'none',
+      fishKind: 'none',
+      name: info.name,
+      x,
+      z,
+      radius: 1.05,
+      anchorY: 1.55,
+      hitsLeft: info.hits,
+      maxHits: info.hits,
+      depleted: false,
+      respawnAt: 0,
+      shake: 0,
+      scale: 1,
+      chunkIndex: this.chunkIndexAt(x, z),
+      root,
+      visual,
+      depletedVisual,
+      extraTop: null,
+      editorAdded: true,
+    };
+    const collider: CircleCollider = { x, z, radius: 0.68, tag: 'ore-rock' };
+    this.colliders.push(collider);
+    this.rockColliders.set(node, collider);
+    this.rocks.push(node);
+    this.allNodes.push(node);
+    this.nodeById.set(node.id, node);
+    this.editorAddedNodes.set(uid, node);
+    this.editorAddedNodeUid.set(node, uid);
+    return node;
+  }
+
+  private buildEditorProp(uid: string, prefab: string, x: number, z: number, rotY: number): boolean {
+    const group = new THREE.Group();
+    group.name = `EditorProp-${uid}`;
+    let label = 'Prop';
+    let localColliders: EditorLocalCollider[] = [];
+
+    const markShadows = (): void => {
+      group.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        child.castShadow = true;
+        child.receiveShadow = true;
+      });
+    };
+
+    switch (prefab) {
+      case 'fence': {
+        label = 'Fence';
+        const wood = this.editorMaterial(0x7b5636);
+        for (const px of [-1.15, 1.15]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.18), wood);
+          post.position.set(px, 0.55, 0);
+          group.add(post);
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.16, 4), wood);
+          cap.position.set(px, 1.18, 0);
+          cap.rotation.y = Math.PI / 4;
+          group.add(cap);
+        }
+        for (const py of [0.45, 0.85]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.12, 0.1), wood);
+          rail.position.set(0, py, 0);
+          group.add(rail);
+        }
+        localColliders = [{ x: -1.1, z: 0, x2: 1.1, z2: 0, r: 0.28 }];
+        break;
+      }
+      case 'lamp': {
+        label = 'Streetlamp';
+        const iron = this.editorMaterial(0x2f3a42);
+        const glow = this.editorMaterial(0xffc766, 0xffb347, 0.95);
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 0.24, 8), iron);
+        base.position.y = 0.12;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 3.0, 8), iron);
+        post.position.y = 1.68;
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.08), iron);
+        arm.position.set(0.22, 3.18, 0);
+        const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.3), glow);
+        lantern.position.set(0.46, 3.0, 0);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.2, 4), iron);
+        cap.position.set(0.46, 3.32, 0);
+        cap.rotation.y = Math.PI / 4;
+        group.add(base, post, arm, lantern, cap);
+        localColliders = [{ x: 0, z: 0, r: 0.24 }];
+        break;
+      }
+      case 'bridge': {
+        label = 'Bridge (decorative)';
+        const deckMat = this.editorMaterial(0x8a623e);
+        const plankMat = this.editorMaterial(0x9d7449);
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.18, 6.0), deckMat);
+        deck.position.y = 0.14;
+        group.add(deck);
+        for (let i = 0; i < 10; i++) {
+          const plank = new THREE.Mesh(new THREE.BoxGeometry(3.34, 0.05, 0.42), plankMat);
+          plank.position.set(0, 0.245, -2.7 + i * 0.6);
+          group.add(plank);
+        }
+        for (const px of [-1.55, 1.55]) {
+          for (const pz of [-2.7, -0.9, 0.9, 2.7]) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.16), deckMat);
+            post.position.set(px, 0.52, pz);
+            group.add(post);
+          }
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 5.8), plankMat);
+          rail.position.set(px, 1.02, 0);
+          group.add(rail);
+        }
+        localColliders = [
+          { x: -1.55, z: -3.0, x2: -1.55, z2: 3.0, r: 0.22 },
+          { x: 1.55, z: -3.0, x2: 1.55, z2: 3.0, r: 0.22 },
+        ];
+        break;
+      }
+      case 'prop:crate':
+        label = 'Crate';
+        addAssetPropMesh(group, 'crate', 0, 0, 0, 0, 1.05);
+        localColliders = [{ x: 0, z: 0, r: 0.48 }];
+        break;
+      case 'prop:barrel':
+        label = 'Barrel';
+        addAssetPropMesh(group, 'barrel', 0, 0, 0, 0, 1);
+        localColliders = [{ x: 0, z: 0, r: 0.45 }];
+        break;
+      case 'prop:bench':
+        label = 'Bench';
+        addAssetPropMesh(group, 'bench', 0, 0, 0, 0, 1.1);
+        localColliders = [{ x: 0, z: 0, r: 0.55 }];
+        break;
+      case 'prop:chest':
+        label = 'Chest';
+        addAssetPropMesh(group, 'chest', 0, 0, 0, 0, 1);
+        localColliders = [{ x: 0, z: 0, r: 0.5 }];
+        break;
+      case 'prop:tent':
+        label = 'Tent';
+        addAssetPropMesh(group, 'tent', 0, 0, 0, 0, 1);
+        localColliders = [{ x: 0, z: 0, r: 1.55 }];
+        break;
+      case 'prop:signpost':
+        label = 'Signpost';
+        addAssetPropMesh(group, 'signpost', 0, 0, 0, 0, 1);
+        localColliders = [{ x: 0, z: 0, r: 0.35 }];
+        break;
+      case 'prop:pillar':
+        label = 'Stone Pillar';
+        addAssetPropMesh(group, 'stonePillar', 0, 0, 0, 0, 1);
+        localColliders = [{ x: 0, z: 0, r: 0.48 }];
+        break;
+      case 'prop:well':
+        label = 'Well';
+        addKaykitModelMesh(group, 'prop.kaykitWell', 3.15, 0, 0, 0, 0, 'EditorWell');
+        localColliders = [{ x: 0, z: 0, r: 1.35 }];
+        break;
+      default:
+        return false;
+    }
+    markShadows();
+    group.position.set(x, getTerrainHeight(x, z), z);
+    group.rotation.y = rotY;
+    const colliders: CircleCollider[] = [];
+    for (const lc of localColliders) {
+      const collider: CircleCollider = { x, z, radius: lc.r, tag: 'editor-prop' };
+      this.colliders.push(collider);
+      colliders.push(collider);
+    }
+    const entry: EditorPropEntry = {
+      uid,
+      prefab,
+      label,
+      root: group,
+      x,
+      z,
+      rotY,
+      localColliders,
+      colliders,
+    };
+    this.editorAddedProps.set(uid, entry);
+    this.root.add(group);
+    this.applyEditorPropTransform(entry, x, z, rotY);
+    return true;
+  }
+
+  private applyEditorPropTransform(entry: EditorPropEntry, x: number, z: number, rotY: number): void {
+    entry.x = x;
+    entry.z = z;
+    entry.rotY = rotY;
+    entry.root.position.set(x, getTerrainHeight(x, z), z);
+    entry.root.rotation.y = rotY;
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const rotate = (lx: number, lz: number): [number, number] => [x + lx * cos + lz * sin, z - lx * sin + lz * cos];
+    for (let i = 0; i < entry.colliders.length; i++) {
+      const lc = entry.localColliders[i];
+      const collider = entry.colliders[i];
+      const [ax, az] = rotate(lc.x, lc.z);
+      collider.x = ax;
+      collider.z = az;
+      if (lc.x2 !== undefined && lc.z2 !== undefined) {
+        const [bx, bz] = rotate(lc.x2, lc.z2);
+        collider.x2 = bx;
+        collider.z2 = bz;
+      } else {
+        delete collider.x2;
+        delete collider.z2;
+      }
+      collider.radius = lc.r;
+    }
+  }
+
+  /** Adds one editor prefab (trees, ore and props; bushes are owned by ForageField). */
+  editorAddPrefab(uid: string, prefab: string, x: number, z: number, rotY: number): boolean {
+    if (prefab.startsWith('tree:')) {
+      const kind = prefab.slice(5) as TreeKind;
+      if (!(kind in TREE_INFO)) return false;
+      this.addEditorTree(uid, kind, x, z, rotY);
+      this.refreshEditorSpatialIndexes();
+      return true;
+    }
+    if (prefab.startsWith('ore:')) {
+      const tier = prefab.slice(4) as OreKind;
+      if (!(tier in ORE_INFO)) return false;
+      this.addEditorRock(uid, tier, x, z, rotY);
+      this.refreshEditorSpatialIndexes();
+      return true;
+    }
+    if (this.buildEditorProp(uid, prefab, x, z, rotY)) {
+      this.refreshEditorSpatialIndexes();
+      return true;
+    }
+    return false;
+  }
+
+  /** Moves/rotates an editor-added resource node or prop (caller refreshes indexes on commit). */
+  editorMoveAdded(uid: string, x: number, z: number, rotY: number): boolean {
+    const node = this.editorAddedNodes.get(uid);
+    if (node) {
+      this.editorMoveNode(node, x, z, rotY);
+      return true;
+    }
+    const prop = this.editorAddedProps.get(uid);
+    if (prop) {
+      this.applyEditorPropTransform(prop, x, z, rotY);
+      return true;
+    }
+    return false;
+  }
+
+  /** Permanently removes an editor-added resource node or prop. */
+  editorRemoveAdded(uid: string): boolean {
+    const node = this.editorAddedNodes.get(uid);
+    if (node) {
+      node.root.removeFromParent();
+      for (const list of [this.trees, this.rocks, this.allNodes]) {
+        const index = list.indexOf(node);
+        if (index >= 0) list.splice(index, 1);
+      }
+      this.nodeById.delete(node.id);
+      const treeCollider = this.treeColliders.get(node);
+      if (treeCollider) {
+        this.removeCollider(treeCollider);
+        this.treeColliders.delete(node);
+      }
+      const rockCollider = this.rockColliders.get(node);
+      if (rockCollider) {
+        this.removeCollider(rockCollider);
+        this.rockColliders.delete(node);
+      }
+      this.editorAddedNodes.delete(uid);
+      this.editorAddedNodeUid.delete(node);
+      this.refreshEditorSpatialIndexes();
+      return true;
+    }
+    const prop = this.editorAddedProps.get(uid);
+    if (prop) {
+      for (const collider of prop.colliders) this.removeCollider(collider);
+      prop.root.removeFromParent();
+      this.editorAddedProps.delete(uid);
+      this.refreshEditorSpatialIndexes();
+      return true;
+    }
+    return false;
+  }
+
+  /** Applies `/maps/world_overrides.json` (plus local draft) at world startup. */
+  applyWorldOverrides(overrides: WorldOverrides): void {
+    for (const [id, transform] of Object.entries(overrides.moved)) {
+      const node = this.nodeById.get(id);
+      if (!node || node.editorAdded) continue;
+      this.editorMoveNode(node, transform.x, transform.z, transform.rotY);
+    }
+    for (const id of overrides.hidden) {
+      const node = this.nodeById.get(id);
+      if (!node || node.editorAdded) continue;
+      this.editorSetHidden(node, true);
+    }
+    for (const item of overrides.added) {
+      if (item.prefab.startsWith('bush:')) continue;
+      if (item.prefab.startsWith('tree:')) {
+        const kind = item.prefab.slice(5) as TreeKind;
+        if (kind in TREE_INFO) this.addEditorTree(item.uid, kind, item.x, item.z, item.rotY);
+      } else if (item.prefab.startsWith('ore:')) {
+        const tier = item.prefab.slice(4) as OreKind;
+        if (tier in ORE_INFO) this.addEditorRock(item.uid, tier, item.x, item.z, item.rotY);
+      } else {
+        this.buildEditorProp(item.uid, item.prefab, item.x, item.z, item.rotY);
+      }
+    }
+    this.refreshEditorSpatialIndexes();
   }
 
   dispose(): void {

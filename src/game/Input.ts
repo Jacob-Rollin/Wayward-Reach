@@ -38,6 +38,9 @@ export class InputManager {
   /** D-Pad Up on a standard gamepad (button 12). */
   onChatPressed?: () => void;
 
+  /** False while the F2 world editor owns keyboard and pointer input. */
+  gameplayEnabled = true;
+
   private keys = new Set<string>();
   /** Polled WASD / Arrow vector, refreshed in update() every frame. */
   private keyMove = { x: 0, y: 0 };
@@ -112,6 +115,34 @@ export class InputManager {
     this.onModeChange?.(next);
   }
 
+  /** Drops held keys and queued actions when entering/leaving editor mode. */
+  clearGameplayState(): void {
+    this.keys.clear();
+    this.keyMove.x = 0;
+    this.keyMove.y = 0;
+    this.attackQueued = false;
+    this.interactQueued = false;
+    this.fishKeyQueued = false;
+    this.rationQueued = false;
+    this.homeQueued = false;
+    this.blockPressed = false;
+    this.dodgeQueued = false;
+    this.blockKeyHeld = false;
+    this.blockMouseHeld = false;
+    this.blockPadHeld = false;
+    this.blockTouchHeld = false;
+    this.dragId = null;
+    this.dragMode = 'none';
+    this.orbitDX = 0;
+    this.orbitDY = 0;
+    this.zoomDelta = 0;
+    this.touchPointers.clear();
+    this.pinchDistance = 0;
+    this.tapQueued = null;
+    this.touchTap = null;
+    this.pointerActive = false;
+  }
+
   private isTypingTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
     const tag = target.tagName;
@@ -119,6 +150,7 @@ export class InputManager {
   }
 
   private onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.gameplayEnabled) return;
     if (this.isTypingTarget(event.target)) return;
     const code = event.code;
     if (MOVE_KEYS.has(code) || code === 'Space') event.preventDefault();
@@ -164,6 +196,10 @@ export class InputManager {
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
+    if (!this.gameplayEnabled) {
+      event.preventDefault();
+      return;
+    }
     this.keys.delete(event.code);
   };
 
@@ -217,6 +253,7 @@ export class InputManager {
   };
 
   private onPointerDown = (event: PointerEvent): void => {
+    if (!this.gameplayEnabled) return;
     if (event.pointerType === 'mouse') {
       this.pointerX = event.clientX;
       this.pointerY = event.clientY;

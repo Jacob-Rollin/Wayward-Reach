@@ -180,6 +180,7 @@ import { buildWorldGlb } from './world/worldExport';
 import { preloadTiledMaps, tiledSummary } from './world/tiled/tiledMaps';
 import { preloadPbrTextures } from './world/pbrTextures';
 import { getTiledWorldStats } from './world/tiled/tiledRuntime';
+import { loadWorldOverrides } from './editor/worldOverrides';
 
 // ---------------------------------------------------------------------------
 // Input and touch controls
@@ -304,6 +305,10 @@ await preloadPbrTextures();
 // Load the Tiled maps (public/maps/*.json) before the world is built. Missing
 // or malformed maps fall back to the procedural layout without blocking boot.
 await preloadTiledMaps();
+
+// Load the non-destructive World Override Editor patch (plus any local draft)
+// before the world is built so moved/hidden/added objects appear at startup.
+await loadWorldOverrides();
 
 const game = new Game(canvas, input, gameEvents);
 appState.game = game;
